@@ -6,10 +6,21 @@
 
 📚 **User Manual & FAQ**: See sections below
 
-Run an Android 12 virtual machine on fnOS with one click, remote control via browser, supporting WebRTC / WebSocket dual screen casting modes, ADB connection, APK installation, file management, and more.
+Run an Android 12 virtual machine on fnOS with one click, remote control via browser, supporting WebRTC screen casting, ADB connection, APK installation, file management, and more.
 
-Based on Android container + Scrcpy over WebRTC (screen service) dual-container architecture, adapted for fnOS unified gateway.
+Based on an Android container (redroid) + host-side self-developed fncast casting service, adapted for the fnOS unified gateway; no third-party casting image or licensed component is required.
 <img width="1288" height="900" alt="firefox exe_20260927_095032" src="https://github.com/user-attachments/assets/da7718fc-c490-4f35-be32-572f0f1a3849" />
+
+### What's new in 3.9.9
+
+- The casting service is now self-developed **fncast** (Go + Pion, MIT); it no longer uses Cloud Phone casting, cloudphone-agent, or any third-party casting license
+- Video comes from the **scrcpy low-latency channel**, with fallback to `screenrecord`; audio returns Android system playback as Opus
+- Ports are now **18445 (HTTP) / 18446 (HTTPS)**; built-in TURN/coturn and the 8443/3478/50000 range are removed
+- Fixed the "disconnect every minute" bug: a missing pid file made `boot_guard` start a second casting process every 60 seconds and break scrcpy. Measured: 10,368 frames over 602 seconds, zero EOF
+- Resolution stays native 576×1280; it is no longer lowered to chase frame rate; frame rate capped at 45fps
+- GPU passthrough is capability-based: AMD/Intel/ARM with complete drivers are enabled, no vendor-wide switch
+
+> Some early FAQ entries below still mention Cloud Phone / TURN / 8443 as historical context. The current ports, architecture, and operation are defined by this section, "Port Reference", and "Container Architecture".
 
 ---
 
@@ -22,7 +33,7 @@ Based on Android container + Scrcpy over WebRTC (screen service) dual-container 
 - [GMS Service](#gms-service)
 - [Access Methods](#access-methods)
 - [Default Account](#default-account)
-- [Quick Start (Cloud Phone Usage Guide)](#quick-start-cloud-phone-usage-guide)
+- [Quick Start (Panel Guide)](#quick-start-panel-guide)
 - [ADB Connection](#adb-connection)
 - [APK Installation](#apk-installation)
 - [Performance Optimization](#performance-optimization)
@@ -46,16 +57,16 @@ Based on Android container + Scrcpy over WebRTC (screen service) dual-container 
 
 **System & performance**
 - Android 12 (x86_64) with Google libndk_translation built in; x86/ARM dual-platform auto adaptation
-- 60fps screen casting; GPU acceleration (Intel/AMD/NVIDIA auto-detected, software fallback when absent)
+- Native portrait 576×1280, capped at 45fps; resolution is no longer lowered to chase frame rate; GPU passthrough is capability-based (Intel/AMD/ARM with complete drivers; software fallback otherwise)
 - Startup optimization: readiness check <=30s, dex precompile, dynamic CPU governor
-- VAAPI HW codec auto-detection (enabled only when supported, sw fallback otherwise)
+- VAAPI HW codec auto-detection (enabled only when supported, software fallback otherwise; old AMD Kaveri VCE is an exception, see Known Limitations)
 - Memory/background optimization (no global background ban, mainstream apps run normally)
 
 **Access & control**
-- Browser-based remote control (no client): WebRTC low-latency / WebSocket compatibility, auto-switch
+- Browser-based remote control (no client): WebRTC (H.264/Opus); video prefers the low-latency scrcpy channel with screenrecord fallback
 - fnOS unified gateway integration: one-click from App Center, login state injected
 - ADB debugging (5556), file manager, terminal, serial console (off by default)
-- Cloud-phone agent support for managing multiple devices
+- Self-developed fncast casting service: no Cloud Phone agent; supports multi-device management
 
 **Install & operations**
 - Pre-install checks: binder driver, memory (<1GB blocks), Docker, disk (<2GB blocks), GPU capability
@@ -63,7 +74,7 @@ Based on Android container + Scrcpy over WebRTC (screen service) dual-container 
 - Multi-tier domestic mirrors: fnOS CDN -> NJU GHCR -> DaoCloud
 - Interruption-safe install/upgrade (temporary data cleaned on cancel)
 - Container health checks + one-click repair on the status page
-- Connection stability: exponential-backoff reconnect + heartbeat; fixed TURN relay port range
+- Connection stability: WebRTC auto-reconnect; 3.9.9 fixes the "disconnect every minute" bug where a missing pid file made boot_guard start a second casting process every 60 seconds and break scrcpy
 
 **Security**
 - App itself runs non-root (Go gateway under a low-privilege user)
@@ -80,22 +91,21 @@ Based on Android container + Scrcpy over WebRTC (screen service) dual-container 
 
 ## Port Reference
 
-This application uses the following ports. Only 8443 is automatically reverse-proxied by fnOS; all other ports must be handled manually depending on your use case:
+This application uses the following ports. Only 18445 is automatically reverse-proxied by fnOS; all other ports must be handled manually depending on your use case:
 
 | Port | Protocol | Purpose | LAN Use | External Access |
 |------|----------|---------|---------|-----------------|
-| 8443 | TCP | scrcpy-over-webrtc Web UI + signaling | Auto (fnOS reverse proxy) | Requires manual reverse proxy / tunnel |
-| 3478 | TCP+UDP | TURN/STUN relay (required for WebRTC casting) | Auto (host port mapping) | Requires manual port mapping / tunnel |
-| 5556 | TCP | ADB debugging (external adb connect) | **Localhost only by default** (manual open required for LAN) | Requires manual port mapping / tunnel |
-| 50000-50029 | UDP | WebRTC media (TURN relay port range, narrowed to 30 ports since v3.9.4) | Auto (host port mapping) | Must also be forwarded if media goes through TURN relay |
+| 18445 | TCP | HTTP console + WebRTC signaling | Auto (fnOS reverse proxy) | Requires manual reverse proxy / tunnel |
+| 18446 | TCP | HTTPS console + WebRTC signaling (self-signed) | Auto | Requires manual reverse proxy / tunnel |
+| 5556 | TCP | ADB debugging (external adb connect) | **Localhost only by default** (manual open required for LAN) | Not recommended for the Internet |
 
 > **Notes:**
-> - The fnOS App Center `service_port` only declares 8443 for the unified gateway reverse proxy — it does not mean the app only listens on this one port.
-> - Since v3.8.9 the webrtc container is back on the default `bridge` network: 8443/3478/50000-50029 are published via Docker port mapping (`host` mode is deprecated — in practice it broke ICE negotiation for the agent inside the redroid container, leaving devices offline).
-> - ADB 5556 is forwarded by a host socat process to the Android container's port 5555 — not a Docker mapping.
-> - 8443, 3478, and 50000-50029 work automatically on the LAN with no configuration.
-> - **The TURN relay range defaults to 50000-50029 (30 ports) since v3.9.4**: compose `ports` and the in-container `COTURN_MIN_PORT`/`COTURN_MAX_PORT` must match (coturn does no port translation). Reason: each published port keeps 2 resident docker-proxy processes on the host (IPv4+IPv6, ~6.5MB each) — 101 ports cost ~1.3GB of RAM while home use needs only a couple of relay slots; 30 ports still support ~15 concurrent relay sessions. **Legacy default ranges (50000-50100) recorded in old data dirs are migrated automatically on upgrade**; users who set a custom range via `set_ports.sh` keep theirs. When relaying media externally, forward UDP 50000-50029 (or your custom range).
-> - For external access: 8443 goes through a reverse proxy; if using WebRTC casting externally, port 3478 (TCP+UDP) must also be reachable, otherwise you get a black screen or endless loading. If the direct candidates don't work and media switches to TURN relay, UDP 50000-50100 (the coturn relay port range inside the container) must be reachable as well.
+> - The fnOS App Center `service_port` declares 18445 for the unified gateway reverse proxy — it does not mean the app only listens on this one port.
+> - 3.9.9 removes the built-in TURN/coturn service and the 8443/3478/50000 ports; media prefers P2P, and complex NAT traversal requires your own STUN/TURN via environment variables.
+> - ADB 5556 is forwarded by the host to the Android container's port 5555 — not a Docker mapping; it listens on `127.0.0.1` by default.
+> - 18445 and 18446 work automatically on the LAN with no extra configuration; HTTPS uses a self-signed certificate, confirm it once in the browser.
+> - Upgrades do not change configured HTTP/ADB ports; to change them manually, use `bash /vol1/@appcenter/androidemu/scripts/set_ports.sh`.
+> - For external access, map 18445 or 18446; if peers cannot connect directly and media must relay through your own TURN, forward the corresponding TURN ports (this app no longer ships coturn).
 
 
 
@@ -111,10 +121,10 @@ This application uses the following ports. Only 8443 is automatically reverse-pr
 | Network | LAN | — |
 
 > **Dependency app (required on both architectures)**: this app declares a dependency on the App Center app "binder_linux" (`binder_linux_driver`), which provides the kernel binder support that containerized Android requires. Install and enable it first; if it is missing or disabled, the App Center blocks installing/enabling this app and tells you why. On x86 and on kernels without built-in binder, that dependency app loads the kernel module and mounts binderfs (fnOS 6.18.18 and later already build binder in; the dependency app then only pulls it up and verifies).
-> **X86 devices**: Docker needs `/dev/dri` passthrough for hardware acceleration; auto-fallback to software rendering if no GPU.
-> **ARM devices**: Auto uses software rendering (gpu_mode=guest); most ARM kernels already have binder/binderfs built in, but the "binder_linux" dependency app still has to be installed and enabled.
+> **X86 devices**: GPU passthrough is capability-based (renderD node + matching Mesa/DRI driver, and not a virtual GPU); enabled only when all are present, otherwise software rendering.
+> **ARM devices**: Mali/Adreno devices with working panfrost/lima/freedreno drivers also use GPU passthrough; software rendering only when drivers are missing. Most ARM kernels already have binder/binderfs built in, but the "binder_linux" dependency app still has to be installed and enabled.
 >
-> **Architecture Compatibility**: x86_64 has been thoroughly tested on fnOS. ARM64 (aarch64) is adapted at the code level (auto software rendering, in-container binderfs, architecture detection), but due to limited test devices, ARM users are advised to monitor boot status after installation. Feedback is welcome via the channels below.
+> **Architecture Compatibility**: x86_64 has been thoroughly tested on fnOS. ARM64 (aarch64) is adapted at the code level (GPU capability detection, in-container binderfs, architecture detection), but due to limited test devices, ARM users are advised to monitor boot status after installation. Feedback is welcome via the channels below.
 
 ### Resource Allocation (computed from host hardware at install time)
 
@@ -148,7 +158,7 @@ Typical results:
 - **2GB RAM**: Android is clamped to the 2048MB floor and the host has no headroom. Symptoms: boot takes over 5 minutes, apps freeze on switching, installed apps get killed by lmkd repeatedly, container gets OOM-killed and restarted (watch `RestartCount` in `docker inspect`).
 - **4GB RAM**: boots and works, but with other fnOS services or GMS installed, long sessions may see app crashes.
 - **Less than 4GB free disk**: image ~2GB plus Android data 1.5~2GB; insufficient space causes pull failures or `no space left on device`.
-- **ARM devices**: always software rendering (30fps / 960 long edge); low-end ARM boxes (2GB) only run light apps.
+- **ARM devices**: GPU passthrough when a usable DRI driver exists, otherwise software rendering; no longer fixed at 30fps/960 long edge — resolution and bitrate stay native, and low-end ARM boxes can only run light apps.
 
 ---
 
@@ -350,214 +360,143 @@ Click "Open" in fnOS App Center, or directly access:
 ```
 https://<NAS_IP>:<NAS_PORT>/app/androidemu/
 ```
-Can also directly access screen service native port:
+You can also access the fncast ports directly:
 ```
-http://<NAS_IP>:8443
+http://<NAS_IP>:18445
+https://<NAS_IP>:18446
 ```
 
-WebRTC casting works normally in LAN, low latency, high framerate, all features (file management, terminal, casting settings etc.) available.
+WebRTC casting works normally on the LAN with all features (file management, terminal, casting settings, etc.) available. HTTPS uses a self-signed certificate; confirm it once in the browser.
 
 ### fnOS Official Remote Domain (xxx.fnos.net)
 
-When accessing via fnOS official remote domain:
-- ✅ WebSocket casting auto-enabled, can view and control screen
-- ✅ **Since v3.8.8 (scrcpy-over-webrtc 0.4.1)**: scrcpy-over-webrtc specifically adapts to the fnOS gateway, auto-switching to WebSocket over fnOS official gateway port 443 when detecting fnOS environment, more stable for external network access
-- ⚠️ File management, terminal, etc. relying on WebRTC DataChannel (UDP) may be limited externally (fnOS reverse proxy only passes TCP)
-- ⚠️ Framerate and latency affected by upstream bandwidth
-
-> Reason: fnOS reverse proxy only passes TCP (HTTP/HTTPS/WebSocket), not UDP. WebRTC media stream uses UDP, so auto-downgrades to WebSocket casting.
->
-> v3.6.7+ enhanced external network auto-adaptation: auto-detect and switch to WebSocket casting mode, if switch fails then provide MJPEG fallback screen, ensuring external network access always available.
->
-> **v3.8.8 external terminal/file center note**: scrcpy-over-webrtc 0.4.1 adds "dynamic TURN server allocation", which attempts to carry DataChannel data over WebSocket in fnOS gateway environment. If terminal/file center still doesn't work externally, recommend using on LAN, or exposing both TCP 8443 and UDP 3478 via frp or similar tools (see below).
+When accessing via the fnOS official remote domain:
+- ✅ Console, login, file management, and terminal can be used through the HTTPS reverse proxy
+- ⚠️ The fnOS reverse proxy only passes TCP, so WebRTC media (UDP) cannot pass through; external casting requires your own STUN/TURN configured via environment variables
+- ⚠️ Frame rate and latency depend on upstream bandwidth and relay quality
 
 ### fnOS APP
 
-When accessing via fnOS mobile APP built-in browser:
-- ⚠️ Some versions of fnOS APP WebView have limited WebSocket proxy support, may show "waiting for device push stream timeout"
-- ✅ Recommended to use mobile browser (Chrome / Edge / system browser) to open fnOS remote domain directly
+When accessing via the fnOS mobile APP built-in browser:
+- ⚠️ Some fnOS APP WebView versions have limited WebRTC support and may show "waiting for device push stream timeout"
+- ✅ Recommended: use a mobile browser (Chrome / Edge / system browser) directly
 
 ### Public IP / Intranet Penetration / Reverse Proxy
 
-If you have public IP or use intranet penetration (frp, ZeroTier, Tailscale etc.):
-- ✅ Map port 8443 to external network, can use WebRTC casting directly
-- ✅ Need to set "External access address (WebRTC media stream)" in "Casting Settings" to your public domain or IP
-- ✅ TURN relay server built-in, ensure UDP 3478 port reachable; if media has to go through TURN relay (the fallback when direct candidates fail), also forward UDP 50000-50100 (the relay port range)
+If you have a public IP or use intranet penetration (frp, ZeroTier, Tailscale, etc.):
+- ✅ Map 18445 (HTTP) or 18446 (HTTPS) externally to reach the console and WebRTC signaling
+- ✅ Set "External access address (WebRTC media stream)" in "Casting Settings" to your public domain or IP
+- ⚠️ 3.9.9 no longer bundles TURN; if the two peers cannot connect directly (P2P), provide your own STUN/TURN and forward the corresponding ports, otherwise the panel will spin or show a black screen
 
 #### External Network Access Guide (Important)
 
-**Limitations of fnOS remote domain (xxx.fnos.net):**
-- fnOS reverse proxy **only passes TCP**, WebRTC UDP media streams cannot pass through
-- Therefore, when accessing via fnOS remote domain, **only WS casting works** (TCP), WebRTC casting will fail
-- File management, terminal (ADB), etc. rely on WebRTC DataChannel (UDP), **not available externally**
-- WS casting first tries WebRTC (UDP), then falls back to WS after timeout, so **initial connection may take 10-30 seconds**
+**Limitations of the fnOS remote domain (xxx.fnos.net):**
+- The fnOS reverse proxy **only passes TCP**; WebRTC UDP media cannot pass through
+- The console works, but casting does not work by default; a TURN relay is required
+- File management and terminal features that depend on WebRTC DataChannel are generally unavailable externally
 
 **Recommended external access solution (full functionality):**
 
-Use frp or other intranet penetration tools to **expose both TCP 8443 and UDP 3478**:
+Use frp or another tunneling tool to expose at least TCP 18445/18446; if you run your own TURN, forward its TCP/UDP ports as required:
 
 ```ini
 # frpc.ini example
 [androidemu_web]
 type = tcp
 local_ip = 127.0.0.1
-local_port = 8443
-remote_port = 8443
-
-[androidemu_turn]
-type = udp
-local_ip = 127.0.0.1
-local_port = 3478
-remote_port = 3478
+local_port = 18445
+remote_port = 18445
 ```
 
-After configuration, access via `http://<your-domain>:8443`, all features including WebRTC casting, file management, and terminal are available.
-
-> Note: the TURN server (coturn) inside the container relays media over **UDP 50000-50029** since v3.9.4 (was 50000-50100) (see the port mapping in `docker-compose.yaml`). When the direct ICE candidates (STUN/srflx) are unreachable, media falls back to TURN relay, so that UDP port range must be reachable too (forward the range if your tunnel tool supports port ranges, otherwise use plain port mapping or a firewall/route rule).
-
-**How to fix slow WS casting connection:**
-1. Wait 10-30 seconds patiently, WebRTC will timeout and auto-fallback to WS
-2. Or manually click "Switch to WebSocket casting" button on the connection page to use WS immediately
-3. After exposing UDP 3478 via frp, WebRTC connects directly without waiting
+Then access the console at `http://<your-domain>:18445`. Whether WebRTC media can connect directly depends on NAT on both ends; configure your own TURN when direct connectivity fails.
 
 ---
 
 ## Default Account
 
-Scrcpy screen service default login account:
+Self-developed fncast casting service default login account:
 
 | Item | Value |
 |------|-------|
 | Username | `admin` |
-| Password | `admin123` |
+| Password | `admin` |
 
-> Login state auto-injected when accessing via fnOS unified gateway, no manual input needed. Manual login required when directly accessing port 8443, please change password after login.
+> Login state is auto-injected when accessing via the fnOS unified gateway. Manual login is required when directly accessing 18445/18446; change the password after first login.
 
 ---
-## Quick Start (Cloud Phone Usage Guide)
+## Quick Start (Panel Guide)
 
 ### 1. Login
 
-- Access via fnOS App Center "Open" button — auto-login, no credentials needed
-- Direct access at `http://<NAS_IP>:8443` uses default account `admin` / `admin123`
-- After login, change the password in「Settings」
+- Open from fnOS App Center — the login state is injected automatically
+- Direct access at `http://<NAS_IP>:18445` or `https://<NAS_IP>:18446` uses `admin` / `admin`
+- Change the password immediately after the first login
 
 ### 2. Main Interface
 
-Left sidebar menu:
+The 3.9.9 panel is a single-page device view:
 
-| Menu | Function |
+| Area | Function |
 |------|----------|
-| Cloud VM | View and manage connected Android devices, click to open screen |
-| Dashboard | Device status overview (online count, CPU, memory, etc.) |
-| Files | File center, batch install/transfer APKs and files |
-| Deploy | Device deployment configuration |
-| Terminal | Android shell command line (ADB debugging) |
-| Peripherals | Peripheral management |
-| User Management | Manage scrcpy-over-webrtc login users |
-| Device Ops | Device grouping and tag management |
-| Share | Generate device share links |
-| Audit | Operation audit logs |
-| Settings | System settings (change password, ports, etc.) |
+| Device card | Shows the running Android container; click "Connect" to cast |
+| Toolbar | Back / Home / Menu / Volume / Rotate / Screenshot / Fullscreen |
+| File center | Upload, download, create directory, delete files |
+| Terminal | Whitelisted commands only (not an arbitrary shell) |
+| Logs | Application logs, container logs, boot diagnostics |
+| Settings | Resolution, ADB port, GMS, password, runtime level |
 
-### 3. View Devices
+### 3. Connect a Device
 
-- Click「Cloud VM」in the sidebar — connected Android devices appear in the list
-- Device status: **Online** (green) / **Offline** (gray)
-- After normal installation, the device auto-registers and shows online (default ID: `androidemu`)
-- If showing "0 devices online", see the FAQ troubleshooting section
+1. Click "Connect" on the device card
+2. The page shows "Connecting"; when ready it shows "Connected" with live resolution/fps/bitrate
+3. On failure the page shows the reason (HTTP status, SDP, ICE timeout, disconnect, etc.)
 
-### 4. Screen Casting
+### 4. Screen Controls
 
-1. In「Cloud VM」, click an online device to open the screen
-2. First connection uses **WebRTC** mode (best quality, low latency)
-3. If WebRTC fails, use the mode switch button at the top to switch to **WebSocket (WS)** mode
-4. Screen controls:
-   - **Click**: Left mouse click = Android touch
-   - **Swipe**: Hold left button and drag = Android swipe gesture
-   - **Zoom**: Mouse wheel = pinch-to-zoom
-   - **Back**: Side toolbar back button, or press Esc
-   - **Home**: Side toolbar home button, or press Home
-   - **Recent apps**: Side toolbar recent button
-   - **Keyboard input**: Type directly on keyboard — input goes to the focused field
-   - **Volume**: Side toolbar volume +/- buttons
+- **Click**: left mouse click = Android touch
+- **Swipe**: hold the left button and drag = Android swipe
+- **Keyboard**: type directly into the focused field
+- **Back / Home / Menu / Volume / Rotate / Screenshot / Fullscreen**: use the on-screen toolbar
+- On mobile the layout is responsive; narrow screens use bottom navigation
 
 ### 5. Install APK
 
-**Method 1: Batch install (recommended)**
-1. Click「Files」→ select「Batch Install/Transfer」tab
-2. Drag APK files to the upload area, or click to upload
-3. Select target devices (check the devices to install on)
-4. Task type:「Silent install APK」
-5. Click「Dispatch batch task」and wait for completion
-
-**Method 2: Single device install**
-1. Open the device screen
-2. Find the「Install APK」button in the side toolbar
-3. Select a local APK file to upload and install
-
-> Uploaded APK files are not auto-deleted after installation. Manually click「Remove」on the Files page, or see the FAQ for cleanup methods.
+1. Upload the APK in the File Center
+2. Run `pm install -r /data/local/tmp/<file>.apk` in the terminal, or use the panel's install action
+3. The icon appears in the app drawer or home screen after installation
 
 ### 6. Terminal (ADB Debugging)
 
-1. Click「Terminal」in the sidebar
-2. Select target device
-3. Enter Android shell commands directly. Common commands:
+1. Open "Terminal" and select the target device
+2. Enter whitelisted Android shell commands, for example:
 
-   List installed apps:
    ```
    pm list packages
-   ```
-
-   Uninstall an app (replace `<package>` with the actual package name):
-   ```
-   pm uninstall <package>
-   ```
-
-   Check if Android finished booting:
-   ```
    getprop sys.boot_completed
    ```
-4. You can also connect externally with `adb connect <NAS_IP>:5556`
+
+3. You can also connect externally with `adb connect <NAS_IP>:5556`
 
 ### 7. File Management
 
-- 「Files」→「File Center」to browse and manage files on the Android device
-- Supports upload to device, download from device, and delete files
-- 「Batch Install/Transfer」for sending APKs or files to multiple devices simultaneously
+- The File Center browses, uploads, downloads, and deletes files inside Android
+- Paths are whitelist-restricted; directory traversal is blocked
 
-### 8. Using the Mobile APP (Optional)
-
-Cloud Phone officially provides a standalone **Android APP client**, offering a better mobile experience than browser (true fullscreen, no address bar, background keep-alive).
-
-**Download and install:**
-1. Open https://webrtc-phone.com/#download in your phone browser
-2. Download `ScrcpyOverWebRTC-release.apk` and install it
-3. Open the APP, enter your access address in the address bar:
-   - LAN: `http://<NAS_IP>:8443`
-   - External: your fnOS remote domain or reverse proxy address
-4. Log in with default account `admin` / `admin123` (or your modified account)
-5. Tap a device to start screen mirroring and control
-
-> The APP and browser access the same server, with fully synchronized data and configuration. The APP's advantages are mobile-optimized UX and background keep-alive; core features are identical to the browser.
-
-### 9. Quick Reference
+### 8. Quick Reference
 
 | Action | Method |
 |--------|--------|
-| Screenshot | Side toolbar screenshot button |
-| Rotate screen | Side toolbar rotate button |
-| Lock/Wake screen | Single-click power button in side toolbar |
-| Power off/Reboot | Long-press power button in side toolbar → select from Android power menu |
-| Switch cast mode | Top of screen: WebRTC/WS toggle |
-| Change password | Sidebar「Settings」→ Change password |
-| Share device | Sidebar「Share」→ Generate share link |
+| Screenshot | Toolbar screenshot button |
+| Rotate screen | Toolbar rotate button |
+| Lock/Wake screen | Power button |
+| Change password | "Settings" → Change password |
+| View boot diagnostics | `boot_diag.status` in the app data directory |
 
 ---
 
 ## ADB Connection
 
-> **Important**: ADB is an Android debugging channel — **it only runs commands, installs APKs, and debugs; it does NOT stream the screen**. To view the Android screen, use the Scrcpy-over-WebRTC web interface (`http://<NAS_IP>:8443`) or the Scrcpy-over-WebRTC mobile APP. Remote control tools like Scrcpy / QtScrcpy that depend on scrcpy-server are **incompatible** (this container uses cloudphone-agent, no scrcpy-server), and will show endless loading with no screen.
+> **Important**: ADB is an Android debugging channel — **it only runs commands, installs APKs, and debugs; it does NOT stream the screen**. To view the Android screen, use the browser panel (`http://<NAS_IP>:18445` or `https://<NAS_IP>:18446`). 3.9.9 includes a scrcpy channel inside fncast, but the panel uses its own controlled connection; third-party scrcpy clients are neither required nor recommended.
 
 ADB 5556 **binds to 127.0.0.1 by default** (security: ADB has no password), accessible from the NAS itself only. To connect from another LAN device (e.g. your PC), first manually open the port:
 
@@ -806,16 +745,16 @@ docker exec -u 0 androidemu-android setprop persist.sys.serialconsole 0
 │  fnOS Host                                  │
 │                                             │
 │  ┌──────────────────┐  ┌─────────────────┐  │
-│  │  androidemu-     │  │  androidemu-    │  │
-│  │  android         │  │  webrtc         │  │
-│  │  (redroid)       │  │  (scrcpy+TURN)  │  │
-│  │                  │  │                 │  │
-│  │  Android 12      │  │  Signaling :8443│  │
-│  │  ADB :5556       │  │  TURN  :3478    │  │
-│  │  bridge network  │  │  bridge network │  │
-│  │  privileged      │  │  SYS_NICE       │  │
+│  │  androidemu-     │  │  fncast         │  │
+│  │  android         │  │  (host service) │  │
+│  │  (redroid)       │  │                 │  │
+│  │                  │  │  HTTP  :18445   │  │
+│  │  Android 12      │  │  HTTPS :18446   │  │
+│  │  ADB :5555       │  │  WebRTC signal  │  │
+│  │  bridge network  │  │  non-root user  │  │
+│  │  privileged      │  │                 │  │
 │  └──────────────────┘  └─────────────────┘  │
-│            │                    │           │
+│            │                    ▲           │
 │            └────── scrcpy ──────┘           │
 │                  (ADB over TCP)             │
 └─────────────────────────────────────────────┘
@@ -843,18 +782,18 @@ androidemu goes through **3 core translation/conversion layers** from hardware t
 
 | Mode | Scenario | Mechanism | FPS |
 |------|----------|-----------|-----|
-| GPU passthrough (guest) | X86 with iGPU/dGPU | Android OpenGL ES commands sent directly to host GPU driver, almost no translation overhead | 60fps |
-| Software rendering (swiftshader) | No GPU / ARM devices | **swiftshader** translates OpenGL ES into CPU instructions, with translation overhead | 60fps (low-end devices can revert to 30fps) |
+| GPU passthrough (host) | X86/ARM with usable DRI driver | Android OpenGL ES commands sent directly to host GPU driver, almost no translation overhead | capped at 45fps, typically 18–30fps |
+| Software rendering (swiftshader) | No GPU / missing driver / virtual GPU | **swiftshader** translates OpenGL ES into CPU instructions, with translation overhead | capped at 30fps, typically 15–25fps |
 
-- Install script automatically detects host GPU capability; uses GPU passthrough when `/dev/dri` exists, otherwise falls back to software rendering
-- ARM devices use software rendering (swiftshader) by default
+- The installer checks capability: a `renderD` node plus a complete Mesa/DRI driver and a non-virtual GPU are required; otherwise it falls back to software rendering
+- AMD, Intel, and ARM Mali/Adreno use the same criteria — no vendor-wide switch; NVIDIA proprietary drivers usually have no DRI node and default to software
 
 ### Layer 3: Display Capture & Encoding Layer
 
-- **scrcpy** captures frames via Android's surfaceflinger
-- Encodes into **H.264** video stream (2-10Mbps bitrate, 960px long edge)
-- Transmits to browser via **WebRTC** (TURN/STUN relay + P2P)
-- Browser decodes and displays; **audio is enabled** (v3.8.9 fix: enables the Codec2 software codec so scrcpy-over-webrtc's default OPUS codec initializes correctly, kept alive by the audio_fix.py watchdog; audio streams reliably)
+- **scrcpy** captures frames via Android's surfaceflinger (falls back to `screenrecord` on failure)
+- Encodes into **H.264**, native 576×1280 by default (`FNCAST_MAX_SIZE=1280`), 2.5–10Mbps
+- Transmits to the browser via **WebRTC**; media prefers P2P, and 3.9.9 no longer bundles a TURN relay
+- Browser decodes and displays; **Android system playback audio is enabled** (`audio_source=output`, Opus; the Codec2 software encoder is kept alive by `audio_fix.py`)
 
 ### Layer 4: ABI Instruction-Set Translation Layer (libndk_translation)
 
@@ -872,7 +811,7 @@ androidemu goes through **3 core translation/conversion layers** from hardware t
 User clicks in browser
     │
     ▼
-WebRTC receives H.264 ←── TURN/STUN relay ←── scrcpy encodes ←── surfaceflinger captures
+WebRTC receives H.264 ←── P2P (optional own TURN) ←── scrcpy encodes ←── surfaceflinger captures
     │                                                          │
     │                                                          ▼
     │                                                   Android 12 (redroid)
@@ -972,11 +911,11 @@ This app has passed fnOS official 7-point self-check (basic info, permission dec
 - Auto-downgrade via `_drop_privileges()` function (auto-switch when uid=0)
 - config/privilege declares `run-as=package`
 
-### 3. Network Mode (v3.8.9: bridge + host port mapping)
+### 3. Network Mode (3.9.9: fncast host service + Docker ports)
 
-- `androidemu-webrtc` (screen service) uses the default `bridge` network since v3.8.9, publishing only 8443 TCP, 3478 TCP/UDP, 50000-50100 UDP
-- **Reason**: fnOS blocks "bridge container → host LAN IP" access; v3.8.8 switched to `host` mode for that reason, but testing showed that in host mode the agent inside the redroid container can only reach signaling/TURN through the bridge gateway, so the ICE negotiation path fails (WebRTC connection failure, device never comes online). v3.8.9 therefore switches back to bridge: redroid and webrtc share the `androidemu_default` network, and the agent connects directly to signaling (8443) and TURN (3478) via the compose service name `webrtc` — pure container-to-container traffic that never crosses the host firewall
-- **Impact**: Listening ports are exactly the same as the original port mapping (8443 TCP, 3478 TCP/UDP, 50000-50100 UDP), no new ports; the container still doesn't use privileged; browser-side TLS is terminated by the fnOS unified gateway (USE_TLS=false inside the container, since the agent doesn't support TLS)
+- `androidemu-android` runs Android on a bridge network; fncast listens on the host at 18445 (HTTP) and 18446 (HTTPS), with no extra container
+- 3.9.9 removes the built-in TURN/coturn service and the 8443/3478/50000 ports; media prefers P2P and complex NAT scenarios use user-provided STUN/TURN
+- **Impact**: only 18445/18446 (console and signaling) plus 5556 (ADB, localhost by default) are exposed; the container still does not use privileged; TLS is provided by fncast's self-signed certificate or a front reverse proxy
 
 ### 4. Docker Group Permission
 
@@ -988,10 +927,9 @@ This app has passed fnOS official 7-point self-check (basic info, permission dec
 
 | Port | Protocol | Purpose | Auth |
 |------|----------|---------|------|
-| 8443 | TCP | WebRTC signaling + screen | Account login |
-| 3478 | TCP/UDP | TURN relay | TURN credentials |
-| 5556 | TCP | ADB debugging | Default localhost only, manual open needed |
-| 50000-50100 | UDP | WebRTC media stream | Session-level auth |
+| 18445 | TCP | HTTP console + WebRTC signaling | Account login |
+| 18446 | TCP | HTTPS console + WebRTC signaling | Account login + self-signed cert |
+| 5556 | TCP | ADB debugging | Localhost only by default, manual open needed |
 
 - App doesn't do any automatic port mapping (no UPnP/hole punching), public exposure decided by user
 - Each port has independent auth mechanism
@@ -999,8 +937,8 @@ This app has passed fnOS official 7-point self-check (basic info, permission dec
 ### 6. Paid Features Note
 
 - This app itself is completely free
-- Built-in Scrcpy screen service uses upstream third-party authorization: free version can use all basic features (screen casting, ADB debugging etc.), only "addable device count" is limited
-- Paid only increases device count limit, doesn't affect any functionality
+- 3.9.9 uses self-developed fncast, with no dependency on Cloud Phone or other third-party authorization; no device-count limit and no activation code
+- No paid features are included
 - Fees collected by upstream authorization service provider, unrelated to fnOS official
 <img width="1288" height="900" alt="firefox exe_20260927_092044" src="https://github.com/user-attachments/assets/44afdf11-2112-4ae7-8544-89e6bfa0238b" />
 
@@ -1043,6 +981,20 @@ This app has passed fnOS official 7-point self-check (basic info, permission dec
 ---
 
 ## FAQ
+
+### Q: It used to disconnect about once a minute. Is that fixed in 3.9.9?
+
+A: Yes. The root cause was not the GPU. A missing `fncast.pid` made `fncast_daemon.sh status` report `stopped`; `boot_guard` then started a second casting process every 60 seconds, conflicting with the process already on 18445 and breaking the scrcpy video channel.
+
+3.9.9 uses "pid file + process name" detection and makes `start` idempotent, so a second process is never spawned. Measured on the NAS (AMD A8-7500 + radeonsi): 602 seconds, 10,368 frames, server vfps stable at 18–24, **zero disconnects**.
+
+If you still see periodic disconnects, check:
+```bash
+grep "视频流结束" /vol1/@appdata/androidemu/avd.log | tail
+tail -20 /vol1/@appdata/androidemu/boot_guard.log
+sh /vol1/@appcenter/androidemu/scripts/fncast_daemon.sh status
+```
+If `boot_guard.log` still contains "画面服务进程不在", the installed build is not the fixed 3.9.9 — upgrade it.
 
 ### Q: "Unable to install Android Emulator (China) - Unknown error" when installing via fnOS mobile app
 
