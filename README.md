@@ -151,7 +151,7 @@
 
 > **注意**：
 > - 飞牛应用中心的 `service_port` 声明 18445，用于统一网关反代，不代表软件只监听这一个端口。
-> - 3.9.9 已移除内置 TURN/coturn 与旧版中继端口段端口；投屏媒体优先 P2P 直连，外网复杂 NAT 需自备 STUN/TURN（通过环境变量配置），本应用不内置中继。
+> - 3.9.9 已移除内置 TURN/coturn 与旧版中继端口段；投屏媒体优先 P2P 直连，外网复杂 NAT 需自备 STUN/TURN（通过环境变量配置），本应用不内置中继。
 > - ADB 5556 由宿主机转发到安卓容器的 5555，非 Docker 映射，默认仅监听 `127.0.0.1`。
 > - 18445、18446 在局域网内自动可用，无需额外配置；HTTPS 为自签名证书，浏览器首次访问需确认。
 > - 升级不会改动已设置的 HTTP / ADB 端口；如需手动调整，用 `bash /vol1/@appcenter/androidemu/scripts/set_ports.sh` 统一修改。
@@ -923,7 +923,7 @@ Android 系统服务这一行属**容器命名空间内**的进程，不是宿�
 ### 3. 网络模式（3.9.9：fncast 宿主服务 + Docker 端口）
 
 - `androidemu-android` 使用 bridge 网络运行安卓；fncast 在宿主侧监听 18445（HTTP）与 18446（HTTPS），不占用额外容器
-- 3.9.9 已移除内置 TURN/coturn 与旧版中继端口段端口；媒体优先 P2P 直连，复杂 NAT 由用户自备 STUN/TURN
+- 3.9.9 已移除内置 TURN/coturn 与旧版中继端口段；媒体优先 P2P 直连，复杂 NAT 由用户自备 STUN/TURN
 - **影响面**：对外仅 18445/18446（控制台与信令）+ 5556（ADB，默认仅本机）；容器仍不使用 privileged；TLS 由 fncast 自签证书或前置反代提供
 
 ### 4. Docker 组权限
