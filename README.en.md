@@ -20,6 +20,22 @@ Based on an Android container (redroid) + host-side self-developed fncast castin
 - Resolution stays native 576×1280; it is no longer lowered to chase frame rate; frame rate capped at 45fps
 - GPU passthrough is capability-based: AMD/Intel/ARM with complete drivers are enabled, no vendor-wide switch
 
+**3.9.9 update: before/after fncast casting**
+
+| Area | Before (3.9.8 / earlier 3.9.9: Cloud Phone casting) | 3.9.9 (fncast) |
+|---|---|---|
+| Casting architecture | Separate `androidemu-webrtc` container: scrcpy-over-webrtc 0.4.3 + cloudphone-agent + coturn/signaling | One host-side fncast process (Go + Pion); the Android container only runs redroid |
+| Third-party dependency / license | Upstream casting image, agent and device-count license; had to track upstream digest/entrypoint drift | Self-developed fncast under MIT; no third-party casting image, agent, license or device-count limit |
+| Ports | 8443 panel/TLS, 3478 TURN, legacy TURN relay range, 26000 direct media | 18445 HTTP, 18446 HTTPS, 5556 ADB (localhost by default); optional UDP 51000-51100 for direct external media |
+| Video path | Cloud Phone WebRTC, default 60fps, long side 1280 | Prefers the scrcpy low-latency channel (~27-30fps), falls back to screenrecord; native 576×1280, capped at 45fps |
+| Audio | Cloud Phone built-in audio path | Android system playback via `audio_source=output`, Opus 64kbps, no microphone |
+| Stall fix | Missing pid made boot_guard start a second casting process every 60s and break scrcpy, causing a stall every minute | pid plus process-name check, idempotent start; measured 10,368 frames over 602s with zero EOF |
+| Resource use | Extra webrtc container (1.5 CPU / 768MB limit) | No extra container; about 16% CPU and 691MiB idle in the container on the reference NAS, with fncast running as the package user |
+| External access | Map 8443/3478/relay range/26000, relying on the built-in TURN | Reverse-proxy 18445/18446; direct media needs UDP 51000-51100 mapped and `FNCAST_STUN` set; complex NAT uses your own TURN, no bundled coturn |
+| Security boundary | A third-party casting container exposed 8443/3478 and ran the upstream agent | No third-party casting container; fncast is unprivileged under the package user; ADB 5556 binds to `127.0.0.1` by default |
+
+
+
 ---
 
 ## Table of Contents
@@ -95,6 +111,7 @@ This application uses the following ports. Only 18445 is automatically reverse-p
 |------|----------|---------|---------|-----------------|
 | 18445 | TCP | HTTP console + fncast control signaling | Auto (fnOS reverse proxy) | Requires manual reverse proxy / tunnel |
 | 18446 | TCP | HTTPS console + fncast control signaling (self-signed) | Auto | Requires manual reverse proxy / tunnel |
+| 51000-51100 | UDP | fncast WebRTC direct media (optional) | Used automatically | 1:1 port mapping plus `FNCAST_STUN` required for direct external media |
 | 5556 | TCP | ADB debugging (external adb connect) | **Localhost only by default** (manual open required for LAN) | Not recommended for the Internet |
 
 > **Notes:**
@@ -103,7 +120,7 @@ This application uses the following ports. Only 18445 is automatically reverse-p
 > - ADB 5556 is forwarded by the host to the Android container's port 5555 — not a Docker mapping; it listens on `127.0.0.1` by default.
 > - 18445 and 18446 work automatically on the LAN with no extra configuration; HTTPS uses a self-signed certificate, confirm it once in the browser.
 > - Upgrades do not change configured HTTP/ADB ports; to change them manually, use `bash /vol1/@appcenter/androidemu/scripts/set_ports.sh`.
-> - For external access, map 18445 or 18446; if peers cannot connect directly and media must relay through your own TURN, forward the corresponding TURN ports (this app no longer ships coturn).
+> - For external access, map 18445 or 18446 for the console; direct media also needs UDP 51000-51100 mapped and `FNCAST_STUN` set, otherwise the panel keeps spinning. If you use your own TURN, forward its ports (this app no longer ships coturn).
 
 
 
