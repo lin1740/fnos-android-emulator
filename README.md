@@ -11,32 +11,17 @@
 基于 Android 容器（redroid）+ 宿主侧自研 fncast 投屏服务架构，适配飞牛统一网关；不依赖任何第三方投屏镜像或授权组件。
 <img width="1288" height="891" alt="firefox exe_20261128_173237" src="https://github.com/user-attachments/assets/04f97a04-5c0f-4567-aebe-8ec5c30f4f35" />
 
-### 3.9.9 更新摘要
+### 3.9.9 更新内容
 
-- 投屏服务替换为自研 **fncast**（Go + Pion，MIT），不再使用任何第三方投屏镜像、agent 或授权组件
-- 画面源改为 **scrcpy 低延迟通道**，异常时回退 `screenrecord`；音频回传安卓系统播放声音（Opus）
-- 端口改为 **18445（HTTP）/ 18446（HTTPS）**，移除内置 TURN/coturn 与旧版中继端口段
-- 修复「每分钟断流」：pid 文件丢失导致 `boot_guard` 每 60 秒误拉起第二份投屏进程、打断 scrcpy；实测连续 602 秒 10,368 帧、0 次 EOF
-- 分辨率保持原生 576×1280，不再降分辨率换帧率；帧率上限 45fps
-- GPU 直通按能力判定，AMD/Intel/ARM 驱动齐全即可启用，不再按厂商一刀切
+对比 3.9.8 / 旧 3.9.9 穿云投屏版：
 
-**3.9.9 更新内容：fncast 投屏前后对比**
+1. 修复了投屏每分钟断流的问题：pid 文件丢失时 `boot_guard` 每 60 秒误拉起第二份投屏进程并打断 scrcpy；现改为 pid + 进程名双重判定、`start` 幂等，实测连续 602 秒 10,368 帧、0 次 EOF。
+2. 优化了画面传输与资源占用：优先走 scrcpy 低延迟通道（约 27~30fps），异常回退 `screenrecord`；保持原生 576×1280、上限 45fps，不再额外运行投屏容器，参考 NAS 空闲容器约 16% CPU、691MiB。
+3. 新增了 18445 HTTP / 18446 HTTPS 控制台端口、可选的外网媒体直连端口段 `51000-51100/UDP` 和 `FNCAST_STUN` 配置；ADB 5556 默认仅本机。
+4. 删除了第三方投屏镜像、cloudphone-agent、设备数授权和内置 TURN/coturn；8443/3478、旧版 TURN 中继段和 26000 媒体端口不再使用。
+5. 替换了投屏服务：由穿云投屏（独立 `androidemu-webrtc` 容器，scrcpy-over-webrtc 0.4.3）替换为自研 fncast（Go + Pion，MIT），Android 容器只跑 redroid；音频改为系统播放音 `audio_source=output`、Opus 64kbps，不含麦克风。
 
-| 维度 | 改造前（3.9.8 / 旧 3.9.9：穿云投屏） | 3.9.9（fncast） |
-|---|---|---|
-| 投屏架构 | 独立 `androidemu-webrtc` 容器：scrcpy-over-webrtc 0.4.3 + cloudphone-agent + coturn/signaling | 宿主机单进程 fncast（Go + Pion），Android 容器只跑 redroid |
-| 第三方依赖/授权 | 依赖上游投屏镜像、agent 与设备数授权，需要跟上游 digest/entrypoint 漂移 | 自研 fncast，MIT；无第三方投屏镜像、agent、授权或设备数限制 |
-| 端口 | 8443 面板/TLS、3478 TURN、旧版 TURN 中继段、26000 媒体直连 | 18445 HTTP、18446 HTTPS、5556 ADB（默认仅本机）；外网直连可选 UDP 51000-51100 |
-| 视频链路 | 穿云投屏 WebRTC，默认 60fps、长边 1280 | 优先 scrcpy 低延迟通道（约 27~30fps），异常回退 screenrecord；原生 576×1280，上限 45fps |
-| 音频 | 穿云投屏内置音频链路 | 安卓系统播放音回传（`audio_source=output`，Opus 64kbps），不含麦克风 |
-| 断流修复 | pid 丢失导致 boot_guard 每 60 秒拉起第二份投屏进程、打断 scrcpy，表现为每分钟断流 | pid + 进程名双重判定、幂等 start；实测 602 秒 10,368 帧、0 次 EOF |
-| 资源占用 | 额外 webrtc 容器（默认 1.5 CPU / 768MB 上限） | 无额外容器；参考 NAS 空闲容器约 16% CPU、691MiB，fncast 以包用户运行 |
-| 外网 | 映射 8443/3478/中继段/26000，依赖内置 TURN | 18445/18446 走反代；直连需映射 UDP 51000-51100 并设 `FNCAST_STUN`；复杂 NAT 自备 TURN，不内置 coturn |
-| 安全边界 | 第三方投屏容器常驻并暴露 8443/3478，上游 agent 随容器运行 | 无第三方投屏容器；fncast 包用户非特权；ADB 5556 默认仅 `127.0.0.1` |
-
-> 安装包内仍保留 `26000/udp` 的旧映射，但 3.9.9 的 fncast 不使用它；它不承载投屏流量，可在 `app/docker/docker-compose.yaml` 中删除。
-
-
+> 备注：安装包内仍保留 `26000/udp` 旧映射，但 fncast 不使用，可在 `app/docker/docker-compose.yaml` 中删除。
 
 ---
 
