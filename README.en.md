@@ -34,6 +34,8 @@ Based on an Android container (redroid) + host-side self-developed fncast castin
 | External access | Map 8443/3478/relay range/26000, relying on the built-in TURN | Reverse-proxy 18445/18446; direct media needs UDP 51000-51100 mapped and `FNCAST_STUN` set; complex NAT uses your own TURN, no bundled coturn |
 | Security boundary | A third-party casting container exposed 8443/3478 and ran the upstream agent | No third-party casting container; fncast is unprivileged under the package user; ADB 5556 binds to `127.0.0.1` by default |
 
+> The package still contains the old `26000/udp` mapping, but 3.9.9's fncast does not use it; it carries no casting traffic and can be removed from `app/docker/docker-compose.yaml`.
+
 
 
 ---
