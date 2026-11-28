@@ -9,7 +9,7 @@
 在飞牛 fnOS 上一键运行 Android 12 虚拟机，通过浏览器远程操控，支持 WebRTC 投屏、ADB 连接、APK 安装、文件管理等。
 
 基于 Android 容器（redroid）+ 宿主侧自研 fncast 投屏服务架构，适配飞牛统一网关；不依赖任何第三方投屏镜像或授权组件。
-<img width="1288" height="900" alt="firefox exe_20260927_095032" src="https://github.com/user-attachments/assets/da7718fc-c490-4f35-be32-572f0f1a3849" />
+<img width="1288" height="891" alt="firefox exe_20261128_173237" src="https://github.com/user-attachments/assets/04f97a04-5c0f-4567-aebe-8ec5c30f4f35" />
 
 ### 3.9.9 更新摘要
 
@@ -951,7 +951,6 @@ Android 系统服务这一行属**容器命名空间内**的进程，不是宿�
 - 本应用自身完全免费
 - 3.9.9 投屏服务为自研 fncast，不依赖穿云投屏等第三方授权，无设备数量限制、无激活码
 - 不包含任何付费功能
-<img width="1288" height="900" alt="firefox exe_20260927_092044" src="https://github.com/user-attachments/assets/44afdf11-2112-4ae7-8544-89e6bfa0238b" />
 
 ### 7. GMS（谷歌服务）合规说明
 
