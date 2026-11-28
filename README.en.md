@@ -13,30 +13,15 @@ Based on an Android container (redroid) + host-side self-developed fncast castin
 
 ### What's new in 3.9.9
 
-- The casting service is now self-developed **fncast** (Go + Pion, MIT); it no longer uses any third-party casting image, agent, or license
-- Video comes from the **scrcpy low-latency channel**, with fallback to `screenrecord`; audio returns Android system playback as Opus
-- Ports are now **18445 (HTTP) / 18446 (HTTPS)**; built-in TURN/coturn and the legacy relay port range are removed
-- Fixed the "disconnect every minute" bug: a missing pid file made `boot_guard` start a second casting process every 60 seconds and break scrcpy. Measured: 10,368 frames over 602 seconds, zero EOF
-- Resolution stays native 576×1280; it is no longer lowered to chase frame rate; frame rate capped at 45fps
-- GPU passthrough is capability-based: AMD/Intel/ARM with complete drivers are enabled, no vendor-wide switch
+Compared with 3.9.8 / the earlier 3.9.9 Cloud Phone build:
 
-**3.9.9 update: before/after fncast casting**
+1. Fixed the casting stall that occurred about once a minute: a missing pid file made `boot_guard` start a second casting process every 60 seconds and interrupt scrcpy. It now uses a pid + process-name check and an idempotent `start`; measured 10,368 frames over 602 seconds with zero EOF.
+2. Optimized video transport and resource use: prefers the scrcpy low-latency channel (~27-30fps) and falls back to `screenrecord`; keeps native 576×1280 with a 45fps cap, runs no extra casting container, and uses about 16% CPU / 691MiB for the idle container on the reference NAS.
+3. Added the 18445 HTTP / 18446 HTTPS console ports, an optional UDP `51000-51100` direct-media range and `FNCAST_STUN`; ADB 5556 binds to localhost by default.
+4. Removed the third-party casting image, cloudphone-agent, device-count license and built-in TURN/coturn; 8443/3478, the legacy TURN relay range and the 26000 media port are no longer used.
+5. Replaced Cloud Phone casting (a separate `androidemu-webrtc` container running scrcpy-over-webrtc 0.4.3) with self-developed fncast (Go + Pion, MIT); the Android container now only runs redroid. Audio now returns Android system playback via `audio_source=output` at Opus 64kbps, without microphone.
 
-| Area | Before (3.9.8 / earlier 3.9.9: Cloud Phone casting) | 3.9.9 (fncast) |
-|---|---|---|
-| Casting architecture | Separate `androidemu-webrtc` container: scrcpy-over-webrtc 0.4.3 + cloudphone-agent + coturn/signaling | One host-side fncast process (Go + Pion); the Android container only runs redroid |
-| Third-party dependency / license | Upstream casting image, agent and device-count license; had to track upstream digest/entrypoint drift | Self-developed fncast under MIT; no third-party casting image, agent, license or device-count limit |
-| Ports | 8443 panel/TLS, 3478 TURN, legacy TURN relay range, 26000 direct media | 18445 HTTP, 18446 HTTPS, 5556 ADB (localhost by default); optional UDP 51000-51100 for direct external media |
-| Video path | Cloud Phone WebRTC, default 60fps, long side 1280 | Prefers the scrcpy low-latency channel (~27-30fps), falls back to screenrecord; native 576×1280, capped at 45fps |
-| Audio | Cloud Phone built-in audio path | Android system playback via `audio_source=output`, Opus 64kbps, no microphone |
-| Stall fix | Missing pid made boot_guard start a second casting process every 60s and break scrcpy, causing a stall every minute | pid plus process-name check, idempotent start; measured 10,368 frames over 602s with zero EOF |
-| Resource use | Extra webrtc container (1.5 CPU / 768MB limit) | No extra container; about 16% CPU and 691MiB idle in the container on the reference NAS, with fncast running as the package user |
-| External access | Map 8443/3478/relay range/26000, relying on the built-in TURN | Reverse-proxy 18445/18446; direct media needs UDP 51000-51100 mapped and `FNCAST_STUN` set; complex NAT uses your own TURN, no bundled coturn |
-| Security boundary | A third-party casting container exposed 8443/3478 and ran the upstream agent | No third-party casting container; fncast is unprivileged under the package user; ADB 5556 binds to `127.0.0.1` by default |
-
-> The package still contains the old `26000/udp` mapping, but 3.9.9's fncast does not use it; it carries no casting traffic and can be removed from `app/docker/docker-compose.yaml`.
-
-
+> Note: the package still maps `26000/udp`; fncast does not use it, and it can be removed from `app/docker/docker-compose.yaml`.
 
 ---
 
