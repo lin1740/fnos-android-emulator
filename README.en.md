@@ -17,9 +17,10 @@ Compared with 3.9.8 / the earlier 3.9.9 Cloud Phone build:
 
 1. Fixed the casting stall that occurred about once a minute: a missing pid file made `boot_guard` start a second casting process every 60 seconds and interrupt scrcpy. It now uses a pid + process-name check and an idempotent `start`; measured 10,368 frames over 602 seconds with zero EOF.
 2. Optimized video transport and resource use: prefers the scrcpy low-latency channel (~27-30fps) and falls back to `screenrecord`; keeps native 576×1280 with a 45fps cap, runs no extra casting container, and uses about 16% CPU / 691MiB for the idle container on the reference NAS.
-3. Added the 18445 HTTP / 18446 HTTPS console ports, an optional UDP `51000-51100` direct-media range and `FNCAST_STUN`; ADB 5556 binds to localhost by default.
-4. Removed the third-party casting image, cloudphone-agent, device-count license and built-in TURN/coturn; 8443/3478, the legacy TURN relay range and the 26000 media port are no longer used.
-5. Replaced Cloud Phone casting (a separate `androidemu-webrtc` container running scrcpy-over-webrtc 0.4.3) with self-developed fncast (Go + Pion, MIT); the Android container now only runs redroid. Audio now returns Android system playback via `audio_source=output` at Opus 64kbps, without microphone.
+3. Optimized GPU passthrough and hardware codecs: passthrough is enabled by actual driver capability (AMD/Intel/ARM with complete drivers), no vendor-wide switch; hardware encode/decode follows `vainfo` capabilities and falls back to software when unsupported.
+4. Added the 18445 HTTP / 18446 HTTPS console ports, an optional UDP `51000-51100` direct-media range and `FNCAST_STUN`; ADB 5556 binds to localhost by default.
+5. Removed the third-party casting image, cloudphone-agent, device-count license and built-in TURN/coturn; 8443/3478, the legacy TURN relay range and the 26000 media port are no longer used.
+6. Replaced Cloud Phone casting (a separate `androidemu-webrtc` container running scrcpy-over-webrtc 0.4.3) with self-developed fncast (Go + Pion, MIT); the Android container now only runs redroid. Audio now returns Android system playback via `audio_source=output` at Opus 64kbps, without microphone.
 
 > Note: the package still maps `26000/udp`; fncast does not use it, and it can be removed from `app/docker/docker-compose.yaml`.
 
