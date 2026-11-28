@@ -13,14 +13,12 @@
 
 ### 3.9.9 更新摘要
 
-- 投屏服务替换为自研 **fncast**（Go + Pion，MIT），不再使用穿云投屏、cloudphone-agent 或任何第三方投屏授权组件
+- 投屏服务替换为自研 **fncast**（Go + Pion，MIT），不再使用任何第三方投屏镜像、agent 或授权组件
 - 画面源改为 **scrcpy 低延迟通道**，异常时回退 `screenrecord`；音频回传安卓系统播放声音（Opus）
-- 端口改为 **18445（HTTP）/ 18446（HTTPS）**，移除内置 TURN/coturn 与 8443/3478/50000 段
+- 端口改为 **18445（HTTP）/ 18446（HTTPS）**，移除内置 TURN/coturn 与旧版中继端口段
 - 修复「每分钟断流」：pid 文件丢失导致 `boot_guard` 每 60 秒误拉起第二份投屏进程、打断 scrcpy；实测连续 602 秒 10,368 帧、0 次 EOF
 - 分辨率保持原生 576×1280，不再降分辨率换帧率；帧率上限 45fps
 - GPU 直通按能力判定，AMD/Intel/ARM 驱动齐全即可启用，不再按厂商一刀切
-
-> 下文部分早期 FAQ 仍保留「穿云投屏 / TURN / 8443」等历史描述，当前端口、架构与操作以本章节及「端口说明」「容器架构」为准。
 
 ---
 
@@ -66,7 +64,7 @@
 - 浏览器远程操控（免客户端）：WebRTC（H.264/Opus），画面优先走 scrcpy 低延迟通道，异常自动回退 screenrecord
 - 飞牛统一网关适配：应用中心一键打开，自动注入登录态
 - ADB 调试（5556）、文件管理、终端访问、串口控制台（默认关闭）
-- 自研 fncast 投屏服务：不依赖穿云投屏 Agent，支持多设备统一管理
+- 自研 fncast 投屏服务：不依赖第三方投屏 Agent，支持多设备统一管理
 
 **安装与运维**
 - 安装预检查：binder 驱动、内存（<1GB 阻断）、Docker、磁盘（<2GB 阻断）、GPU 能力，不通过给出明确原因
@@ -80,7 +78,7 @@
 - 应用本体非 root 运行（Go 网关等以低权用户运行）
 - 容器「新手机画像」：user 构建、release-keys、ro.debuggable=0、无 su/magisk（应用侧检测不到 root）
 - seccomp 安全加固：屏蔽加载内核模块、kexec、reboot、改系统时间等作用于整机 NAS 的调用
-- 权限最小化：画面服务仅保留 CAP_SYS_NICE；每次部署生成 security.status 安全自查留痕
+- 权限最小化：fncast 以包用户非特权运行，不保留额外 capability；每次部署生成 security.status 安全自查留痕
 
 **兼容与生态**
 - 双翻译层自动管理：libndk_translation 默认，按应用名单可切 houdini
@@ -147,13 +145,13 @@
 
 | 端口 | 协议 | 用途 | 局域网使用 | 外网访问 |
 |------|------|------|-----------|---------|
-| 18445 | TCP | HTTP 控制台 + WebRTC 信令 | 自动可用（飞牛反代） | 需自行配置反向代理/内网穿透 |
-| 18446 | TCP | HTTPS 控制台 + WebRTC 信令（自签名证书） | 自动可用 | 需自行配置反向代理/内网穿透 |
+| 18445 | TCP | HTTP 控制台 + fncast 控制信令 | 自动可用（飞牛反代） | 需自行配置反向代理/内网穿透 |
+| 18446 | TCP | HTTPS 控制台 + fncast 控制信令（自签名证书） | 自动可用 | 需自行配置反向代理/内网穿透 |
 | 5556 | TCP | ADB 调试（外部 adb connect） | **默认仅本机可用**（需手动开放后局域网可用） | 不建议暴露公网 |
 
 > **注意**：
 > - 飞牛应用中心的 `service_port` 声明 18445，用于统一网关反代，不代表软件只监听这一个端口。
-> - 3.9.9 已移除内置 TURN/coturn 与 8443/3478/50000 段端口；投屏媒体优先 P2P 直连，外网复杂 NAT 需自备 STUN/TURN（通过环境变量配置），本应用不内置中继。
+> - 3.9.9 已移除内置 TURN/coturn 与旧版中继端口段端口；投屏媒体优先 P2P 直连，外网复杂 NAT 需自备 STUN/TURN（通过环境变量配置），本应用不内置中继。
 > - ADB 5556 由宿主机转发到安卓容器的 5555，非 Docker 映射，默认仅监听 `127.0.0.1`。
 > - 18445、18446 在局域网内自动可用，无需额外配置；HTTPS 为自签名证书，浏览器首次访问需确认。
 > - 升级不会改动已设置的 HTTP / ADB 端口；如需手动调整，用 `bash /vol1/@appcenter/androidemu/scripts/set_ports.sh` 统一修改。
@@ -198,11 +196,13 @@
 
 **同一个镜像在本地会存在多个名字（tag 别名）**，这是设计使然，不是重复占用空间（指向同一 image ID）：
 
-| 用途 | 安卓容器镜像 | 画面服务镜像 |
-|---|---|---|
-| 加速源规范化名 | `docker.fnnas.com/redroid/redroid:12.0.0-latest` | `docker.fnnas.com/buutuu/scrcpy-over-webrtc:latest` |
-| 官方原名 | `redroid/redroid:12.0.0-latest` | `buutuu/scrcpy-over-webrtc:latest` |
-| 本地缓存名 | `androidemu-cache/redroid:12` | `androidemu-cache/webrtc:latest` |
+| 用途 | 安卓容器镜像 |
+|---|---|
+| 加速源规范化名 | `docker.fnnas.com/redroid/redroid:12.0.0-latest` |
+| 官方原名 | `redroid/redroid:12.0.0-latest` |
+| 本地缓存名 | `androidemu-cache/redroid:12` |
+
+- 3.9.9 投屏服务 fncast 已随应用包提供，不再拉取任何第三方画面服务镜像。
 
 - 为什么保留多个名字：拉取时按可用源打上不同前缀，排障时能直接看出是从哪个源来的；升级/回滚/卸载清理时按名字精确匹配，不会误删其他应用镜像；某个源拉取失败时可直接用另一个名字启动，不用重新下载。
 - 想指定源：安装前设置环境变量 `ANDROIDEMU_MIRRORS="docker.fnnas.com docker.1ms.run"`（空格分隔，按顺序尝试），安装脚本会按你的列表走。
@@ -554,7 +554,7 @@ adb shell
 
 进入后即可执行安卓命令（如 `pm list packages` 查看已安装应用）。
 
-> 也可以不连 ADB，直接在穿云投屏界面的「终端」中使用安卓 shell。
+> 也可以不连 ADB，直接在 fncast 面板的「终端」中使用安卓 shell。
 
 > ⚠️ **安全提醒**：ADB 无密码验证，用完后建议改回 `ADB_BIND=127.0.0.1` 并重启转发，避免端口长期暴露。
 
@@ -562,7 +562,7 @@ adb shell
 
 ## APK 安装
 
-1. 在穿云投屏界面点击「文件」或「上传」
+1. 在 fncast 面板点击「文件」或「上传」
 2. 选择 APK 文件上传
 3. 在安卓容器中点击文件管理器中的 APK 进行安装
 
@@ -576,9 +576,7 @@ adb shell
 
 ### 1. 进程优先级提升
 
-fncast 投屏服务以 `nice=-10` 启动（高于默认优先级），减少 CPU 调度延迟，避免画面卡顿。
-
-> 技术细节：Docker 容器默认 drop `CAP_SYS_NICE`，本应用在 compose 中显式添加 `cap_add: SYS_NICE`，该 capability 仅影响进程调度优先级，不涉及设备/网络/文件系统访问。
+fncast 以单个宿主进程运行，采集与编码按低延迟调度；参考 NAS 上容器空闲约 16% CPU、691MiB 内存，不需要额外的 `SYS_NICE` capability，也不涉及容器调度优先级调整。
 
 ### 2. 后台服务精简
 
@@ -764,7 +762,7 @@ docker exec -u 0 androidemu-android setprop persist.sys.serialconsole 0
 │  │  (redroid)       │  │                 │  │
 │  │                  │  │  HTTP  :18445   │  │
 │  │  Android 12      │  │  HTTPS :18446   │  │
-│  │  ADB :5555       │  │  WebRTC 信令    │  │
+│  │  ADB :5555       │  │  fncast HTTP    │  │
 │  │  bridge 网络     │  │  非 root 用户    │  │
 │  │  privileged      │  │                 │  │
 │  └──────────────────┘  └─────────────────┘  │
@@ -868,7 +866,7 @@ docker top androidemu-android | awk 'NR>1 && $1=="root"' | head
 | 进程 | 运行身份 |
 |---|---|
 | 应用本体（`cmd/main`，网关与守护入口） | `docker-androidemu`（包用户） |
-| `boot_guard` / `webrtc_watchdog` / `audio_fix` 等守护脚本 | `docker-androidemu` |
+| `boot_guard` / `fncast_daemon` / `audio_fix` 等守护脚本 | `docker-androidemu` |
 | fncast 投屏服务（视频/音频/输入） | `docker-androidemu`（宿主侧，非 root） |
 | 后台 dexopt 排程 | 容器内 `shell`（uid 2000） |
 | Android 系统服务（init / netd / vold / installd / ueventd / storaged / zygote） | 容器内 `root`（系统运行必需） |
@@ -881,11 +879,10 @@ Android 系统服务这一行属**容器命名空间内**的进程，不是宿�
 
 | 应用 | `run-as` | 容器 | 容器内 root 进程 |
 |---|---|---|---|
-| 穿云投屏 0.4.3（已上架） | `package` | 仅 1 个 `webrtc`，非特权 | 1 个：`/bin/bash /custom-entrypoint.sh`（PID1）；coturn 与 signaling 以 `appuser` 运行 |
 | OpenCode 1.19.x（已上架） | `package` | 无容器（CLI + unix socket） | 0 |
 | 本应用 | `package` | `android`（特权，redroid 必需） | `android` 内为 Android 系统服务（init/netd/vold/installd/ueventd/storaged/zygote），跑 Android 必然存在；fncast 在宿主侧以包用户运行 |
 
-差异来自产品形态：前两者不运行 Android 用户态，因此没有 Android 系统进程；本应用要跑安卓，`init`/`netd`/`vold` 等必须由 root 启动。应用自身与其全部辅助进程（网关、守护、投屏 agent、dexopt 排程）在宿主侧均为非 root。
+差异来自产品形态：OpenCode 不运行 Android 用户态，因此没有 Android 系统进程；本应用要跑安卓，`init`/`netd`/`vold` 等必须由 root 启动。应用自身与其全部辅助进程（网关、守护、fncast、dexopt 排程）在宿主侧均为非 root。
 
 ---
 
@@ -912,7 +909,7 @@ Android 系统服务这一行属**容器命名空间内**的进程，不是宿�
 
 ### 1. 特权容器（privileged）
 
-- **现状**：仅 `androidemu-android`（redroid 安卓主容器）使用 `privileged: true`，`androidemu-webrtc`（画面服务）为非特权运行
+- **现状**：仅 `androidemu-android`（redroid 安卓主容器）使用 `privileged: true`；fncast 是宿主侧普通进程，以包用户非特权运行，不再有独立的画面服务容器
 - **必要性**：redroid 上游（remote-android/redroid-doc）官方部署方式即要求 `--privileged`，Android 依赖内核 binder 通信，容器需要挂载/访问 binder 设备并创建设备节点
 - **非特权方案已实测不可行**：非特权 + device_cgroup_rule + 挂载 binderfs + cap-add=ALL + seccomp=unconfined，容器以 ExitCode 0 静默退出、无法开机（redroid-doc issue #591 至今为开放议题）
 - **影响面控制**：特权仅作用于容器内部（容器内 root = Android 系统自身初始化所需），不等于宿主 root；应用本体以 `docker-androidemu` 用户运行，不申请宿主 root
@@ -926,7 +923,7 @@ Android 系统服务这一行属**容器命名空间内**的进程，不是宿�
 ### 3. 网络模式（3.9.9：fncast 宿主服务 + Docker 端口）
 
 - `androidemu-android` 使用 bridge 网络运行安卓；fncast 在宿主侧监听 18445（HTTP）与 18446（HTTPS），不占用额外容器
-- 3.9.9 已移除内置 TURN/coturn 与 8443/3478/50000 段端口；媒体优先 P2P 直连，复杂 NAT 由用户自备 STUN/TURN
+- 3.9.9 已移除内置 TURN/coturn 与旧版中继端口段端口；媒体优先 P2P 直连，复杂 NAT 由用户自备 STUN/TURN
 - **影响面**：对外仅 18445/18446（控制台与信令）+ 5556（ADB，默认仅本机）；容器仍不使用 privileged；TLS 由 fncast 自签证书或前置反代提供
 
 ### 4. Docker 组权限
@@ -939,8 +936,8 @@ Android 系统服务这一行属**容器命名空间内**的进程，不是宿�
 
 | 端口 | 协议 | 用途 | 鉴权 |
 |------|------|------|------|
-| 18445 | TCP | HTTP 控制台 + WebRTC 信令 | 账号登录 |
-| 18446 | TCP | HTTPS 控制台 + WebRTC 信令 | 账号登录 + 自签证书 |
+| 18445 | TCP | HTTP 控制台 + fncast 控制信令 | 账号登录 |
+| 18446 | TCP | HTTPS 控制台 + fncast 控制信令 | 账号登录 + 自签证书 |
 | 5556 | TCP | ADB 调试 | 默认仅本机，需手动开放 |
 
 - 应用侧不做任何自动端口映射（无 UPnP/打洞），公网暴露由用户自行决定
@@ -949,7 +946,7 @@ Android 系统服务这一行属**容器命名空间内**的进程，不是宿�
 ### 6. 付费说明
 
 - 本应用自身完全免费
-- 3.9.9 投屏服务为自研 fncast，不依赖穿云投屏等第三方授权，无设备数量限制、无激活码
+- 3.9.9 投屏服务为自研 fncast，不依赖任何第三方授权，无设备数量限制、无激活码
 - 不包含任何付费功能
 
 ### 7. GMS（谷歌服务）合规说明
@@ -1118,16 +1115,16 @@ A: 这是飞牛 nginx 网关找不到后端服务时的默认提示，**不是�
 
 **最常见原因：刚安装/刚启动，后端服务还没起来**
 
-安卓容器首次启动需要 1-2 分钟（下载镜像、初始化、启动系统服务），此时 Go 网关或 webrtc 容器尚未就绪，飞牛网关直接返回 502。**等待 1-2 分钟后刷新页面即可**。
+安卓容器首次启动需要 1-2 分钟（下载镜像、初始化、启动系统服务），此时 Go 网关或 fncast 尚未就绪，飞牛网关直接返回 502。**等待 1-2 分钟后刷新页面即可**。
 
 **按版本区分：**
 
 - **v3.6.8 及以下版本**：显示纯文本「Bad Gateway」是正常现象，旧版本没有友好状态页，上游未就绪时就是这个样子。等容器启动完成后刷新即可正常。
 - **v3.7.0 及以上版本**：正常情况下上游未就绪时会显示友好状态页（带容器状态表格和刷新按钮）。如果仍然显示纯文本「Bad Gateway」，说明网关进程根本没启动，需要排查：
 
-第 1 步：检查 8443 端口是否在监听
+第 1 步：检查 18445 端口是否在监听
 ```bash
-ss -tln | grep 8443
+ss -tln | grep 18445
 ```
 
 第 2 步：检查网关进程是否在运行
@@ -1142,63 +1139,21 @@ ps aux | grep -E "gateway_(amd64|arm64)" | grep -v grep
 http://<NAS_IP>:18445
 ```
 
-### Q: 打开后显示「未授权」或「0 台在线」
+### Q: 打开后显示「未授权」或「0 台在线」？
 
-A: 这是穿云投屏的 License 授权提示。新安装的设备目前有 20 台设备三个月免费试用期（此项优惠有效期至 2026 年 11 月 1 日，到期后免费额度降为 10 台设备，其他基础功能不受影响），等待容器完全启动（约 1-2 分钟）后刷新页面即可。若持续未授权，请检查容器是否正常运行：
+A: 3.9.9 已移除第三方投屏 License 授权与设备数量限制，不再有「未授权」概念。若设备卡片没有出现，按顺序检查：
+
 ```bash
-docker ps --filter name=androidemu
+docker exec androidemu-android getprop sys.boot_completed
+sh /vol1/@appcenter/androidemu/scripts/fncast_daemon.sh status
+tail -30 /vol1/@appdata/androidemu/boot_diag.status
 ```
 
-### Q: 升级时提示「无法更新 - 执行脚本出错且原因未知」
+容器未启动完成时等待 1～2 分钟；`fncast_daemon.sh status` 不是 `running` 时执行一次 `start` 即可。
 
-A: 这是旧版本（v3.6.5 及之前）`uninstall_init` 脚本在升级流程中执行异常导致的。v3.6.6 已修复：
-- 重写卸载脚本，增加更健壮的升级守卫
-- 添加 `set +e` 确保任何命令失败都不会导致脚本异常退出
-- 所有输出重定向到日志，stdout 保持干净
+### Q: 18446 的 HTTPS 证书是什么策略？
 
-**解决方案**：下载 v3.6.6+ 版本，通过「手动安装」覆盖安装即可。若仍失败，可在 NAS 上查看日志：
-```bash
-cat /var/apps/androidemu/var/uninstall_init.log
-```
-
-### Q: WebRTC 投屏连接失败
-
-A: 按以下步骤排查：
-1. 确认在局域网内使用（外网自动降级为 WebSocket 投屏）
-2. 确认 TURN 服务器正常运行：`docker exec androidemu-webrtc netstat -ulnp | grep 3478`
-3. 确认 PUBLIC_IP 是局域网 IP 而非 127.0.0.1：`docker exec androidemu-webrtc env | grep PUBLIC_IP`
-4. 确认 ICE_SERVERS 中包含正确的局域网 IP：`docker exec androidemu-webrtc env | grep ICE_SERVERS`
-5. 尝试点击「改用 WebSocket 投屏」
-
-### Q: WebSocket（WS）投屏显示连接失败
-
-A: 使用WebSocket投屏（局域网或外网环境）时，若出现「连接失败」页面，请耐心等待：
-- **2分钟内**：系统会自动重试并连接，最终显示安卓容器主页，无需任何操作
-- **超过2分钟仍显示连接失败**：请按以下步骤排查：
-  1. 确认安卓容器已完全启动（首次启动约需1-2分钟），可在飞牛Docker中查看容器状态
-  2. 刷新页面重新进入
-  3. 局域网用户可尝试直接访问 `http://<NAS_IP>:18445`
-  4. 外网用户可使用页面右上角提示中的MJPEG降级画面查看
-  5. 如仍无法解决，请查看容器日志或通过反馈渠道联系我们
-
-### Q: 8443 直连的 HTTPS 现在是什么策略？想改回明文怎么开？
-
-A: **3.9.1 起，8443 直连在局域网与公网环境均默认启用 HTTPS**（`USE_TLS=true`，任何环境优先加密）。
-
-背景：信令程序本身支持 TLS，早期默认明文是权衡的结果——证书是自签的（`/app/certs/create_certs.sh` 用 `openssl x509 -req -signkey` 自签，CN=localhost），访问 `https://<NAS_IP>:18446` 会触发「证书不受信任」警告，且从应用中心进入时 TLS 由飞牛统一网关终结，8443 再套一层自签收益有限。3.9.1 起 Agent 已支持 wss 并自动信任自签证书（不会再因证书掉线），浏览器侧只剩首次的人为确认，因此按用户要求改为全环境默认加密。
-
-各网络模式的 TLS 取值与独立开关（`scripts/net_mode.sh`）：
-
-| 模式/命令 | `USE_TLS` | 适用场景 |
-|------|-----------|----------|
-| `lan` / `lanhttp` | `true` | 局域网直连（默认 HTTPS）；可被 `https off` 覆盖为 `false` |
-| `wan` | `true` | 公网/域名访问（默认 HTTPS）；可被 `https off` 覆盖为 `false` |
-| `proxy` | `false` | 内网穿透/反向代理（TLS 由前置代理终结，开关不生效） |
-| `https on` / `https off` | 独立开关 | 不改模式只切 8443 直连 TLS；持久化于 `var/tls.conf`，升级/改端口后保留 |
-
-- **改回明文**：执行 `bash scripts/net_mode.sh https off`（proxy 模式恒为明文，由反向代理终结 TLS）。
-- **想要无警告的真 HTTPS**：把 `/app/certs/server.crt|key` 换成匹配你域名的真实 CA 证书（如 Let's Encrypt）。
-- 切换后 webrtc 容器自动重建、网关自动重启、agent 信令自动跟随（ws ⇄ wss），设置持久化于 `var/tls.conf`，升级/改端口后保留。
+A: fncast 在 18446 上使用自签证书（保存在应用数据目录 `fncast.crt` / `fncast.key`，私钥权限 600），浏览器首次访问需手动确认。需要无警告证书时，用匹配域名的真实 CA 证书替换这两个文件并重启 fncast；也可以在前置反向代理终止 TLS，只把 18445 暴露给代理。
 
 ### Q: 容器反复重启
 
@@ -1218,18 +1173,13 @@ docker logs androidemu-android
 | `out of memory`、`lowmemory` | 内存不足 | 关闭其他应用，至少保留 2GB 可用内存 |
 | `binder`、`binderfs` 相关报错 | binder 支持缺失 | 先在应用中心安装并启用依赖应用 `binder_linux`（`binder_linux_driver`） |
 
-**3. ARM 设备额外检查：** 确认 compose 中包含 `androidboot.redroid_gpu_mode=guest`（软件渲染），ARM 设备通常无 GPU 直通。
+**3. ARM 设备额外检查：** 有可用 DRI 驱动时可用 GPU 直通；驱动缺失或虚拟显卡会回退 `gpu_mode=guest`，不要强行设 host。
 
-**4. webrtc 容器反复重启：** 在日志中搜索是否有 `nice: setpriority(-10): Permission denied`，如果有，确认 compose 中包含 `cap_add: SYS_NICE`。
-
-查看 webrtc 容器日志：
-```bash
-docker logs androidemu-webrtc --tail 50
-```
+**4. fncast 投屏服务反复重启：** 看 `/vol1/@appdata/androidemu/fncast.log` 是否 `bind: address already in use`；若是 pid 文件丢失导致的重复启动，执行 `fncast_daemon.sh status` 确认，再 `restart` 一次。3.9.9 已修复该问题。
 
 ### Q: 安装时选择了GMS，怎么确认安装成功了？
 
-A: 安装完成后，打开穿云投屏，在应用列表里应该能看到「Play 商店」图标。也可以通过命令检查：
+A: 安装完成后，打开 fncast 面板，在应用列表里应该能看到「Play 商店」图标。也可以通过命令检查：
 ```bash
 docker exec androidemu-android pm list packages | grep google
 ```
@@ -1293,7 +1243,7 @@ A: 这是正常现象，不是 bug。
 - Play 商店的应用列表同步
 - 网络连接和 Google 服务器握手（国内网络下可能超时重试）
 
-这个过程通常持续 **数分钟至十余分钟**，期间穿云投屏会显示"正在连接"或反复离线重连，属于正常现象。
+这个过程通常持续 **数分钟至十余分钟**，期间面板会显示"正在连接"或反复离线重连，属于正常现象。
 
 **建议：**
 - 安装 GMS 后耐心等待 3 分钟，不要频繁刷新或重启容器
@@ -1341,7 +1291,7 @@ A: v3.8.4 起支持多端分辨率配置。安装向导中可分别填写**电�
 
 **2. 自动切换分辨率**
 
-安装后应用会自动启动「分辨率自动切换守护」，当你在不同设备上打开穿云投屏页面时，页面会自动检测设备类型并上报，守护脚本接收后**自动切换到对应分辨率**（即时生效）。
+安装后应用会自动启动「分辨率自动切换守护」，当你在不同设备上打开 fncast 面板时，页面会自动检测设备类型并上报，守护脚本接收后**自动切换到对应分辨率**（即时生效）。
 
 - 电脑端打开 → 自动切换到电脑端分辨率
 - 手机端打开 → 自动切换到手机端分辨率
@@ -1488,41 +1438,16 @@ sleep 60
 docker exec androidemu-android getprop sys.boot_completed
 ```
 
-**4. 手动注入 agent（boot_completed=1 但设备仍不在线时用，按顺序执行）：**
+**4. fncast 未启动 / 设备卡片显示离线（按顺序执行）：**
 
-> 注意：以下命令中的 `<NAS_IP>` 需替换为你的 NAS 实际局域网 IP；x86 设备用 `amd64`，ARM 设备用 `arm64`。
->
-> **权限提示**：如果执行 docker 命令时出现 `permission denied while trying to connect to the Docker daemon socket`，说明当前用户不在 docker 组中。请在所有 docker 命令前加 `sudo`，或将用户加入 docker 组（`sudo usermod -aG docker <用户名>`，重新登录后生效）。
-
-第 1 步：从穿云投屏镜像取出 agent（首次需要）
 ```bash
-docker run --rm -v /var/apps/androidemu/var/agent:/out --entrypoint /bin/sh docker.fnnas.com/buutuu/scrcpy-over-webrtc:latest -c "cp /app/agent_binaries/cloudphone-agent-amd64 /app/agent_binaries/libsys_core.so /out/ && chmod 755 /out/cloudphone-agent-amd64"
+sh /vol1/@appcenter/androidemu/scripts/fncast_daemon.sh status
+sh /vol1/@appcenter/androidemu/scripts/fncast_daemon.sh start
+curl -s http://127.0.0.1:18445/health
+tail -30 /vol1/@appdata/androidemu/fncast.log
 ```
 
-第 2 步：复制 agent 二进制到安卓容器
-```bash
-docker cp /var/apps/androidemu/var/agent/cloudphone-agent-amd64 androidemu-android:/data/local/tmp/cloudphone-agent
-```
-
-第 3 步：复制依赖库到安卓容器
-```bash
-docker cp /var/apps/androidemu/var/agent/libsys_core.so androidemu-android:/data/local/tmp/libsys_core.so
-```
-
-第 4 步：注入并启动 agent（3.8.9 起容器内信令为明文，主机用 `host.docker.internal` 指向网桥网关，**勿填宿主局域网 IP**；也可直接用包内 `scripts/agent_helper.sh deploy <目录>` 一键完成）
-```bash
-docker exec -u 0 androidemu-android sh -c "chmod 755 /data/local/tmp/cloudphone-agent && export CP_AGENT_JAR=/data/local/tmp/libsys_core.so && nohup /data/local/tmp/cloudphone-agent -signaling ws://host.docker.internal:8443 -id androidemu -ice-servers 'turn:cloudphone_user:cloudphone_secure_password@host.docker.internal:3478?transport=udp' -jar /data/local/tmp/libsys_core.so > /data/local/tmp/agent.log 2>&1 &"
-```
-
-第 5 步：等待 3 秒
-```bash
-sleep 3
-```
-
-第 6 步：确认 agent 已运行（返回进程号即成功）
-```bash
-docker exec androidemu-android pidof cloudphone-agent
-```
+3.9.9 不再需要注入任何第三方 agent；画面服务由 fncast 直接通过 scrcpy 连接容器，`health` 返回 `ok` 即正常。若 `status` 显示 stopped 但进程实际存在，3.9.9 会按进程名补写 pid，不会重复启动。
 
 ### Q: 安卓容器启动很慢（超过5分钟）、内存波动大、系统不稳定
 
@@ -1537,142 +1462,45 @@ A: v3.8.3 之前的版本存在 lmkd（低内存杀手）阈值过低的问题�
 
 ### Q: WebRTC 连接失败、黑屏或一直转圈
 
-A: 最常见原因是 `PUBLIC_IP` 被重置为 `127.0.0.1`（重建容器后 compose 默认值生效），导致 TURN 分发给客户端的中继地址是 `127.0.0.1`，客户端连不上。
+A: 3.9.9 的媒体走 fncast 自建连接，不再依赖 TURN/PUBLIC_IP。按顺序检查：
 
-**诊断命令（逐条执行查看结果）：**
+1. 设备是否已连接：面板显示「已连接」还是停在「连接中」
+2. 容器是否 boot 完成：`docker exec androidemu-android getprop sys.boot_completed`
+3. 画面服务是否在跑：`sh /vol1/@appcenter/androidemu/scripts/fncast_daemon.sh status`
+4. 本机健康检查：`curl -s http://127.0.0.1:18445/health`，确认 `video`/`audio` 字段
+5. 看日志：`tail -40 /vol1/@appdata/androidemu/fncast.log` 与 `avd.log`
 
-查看 PUBLIC_IP 配置：
-```bash
-docker inspect androidemu-webrtc --format '{{range .Config.Env}}{{println .}}{{end}}' | grep PUBLIC_IP
-```
-
-查看 agent 是否运行：
-```bash
-docker exec androidemu-android pidof cloudphone-agent || echo "agent 未运行"
-```
-
-查看 agent 日志最后20行：
-```bash
-docker exec androidemu-android tail -20 /data/local/tmp/agent.log 2>/dev/null
-```
-
-查看 webrtc 容器日志中的错误：
-```bash
-docker logs androidemu-webrtc --tail 40 2>&1 | grep -iE 'relay addr|allocation|error|fail|Unauthorized' | tail -15
-```
-
-**修复命令（确认 PUBLIC_IP=127.0.0.1 时用，按顺序执行，将 `<NAS_IP>` 替换为你的 NAS 局域网 IP）：**
-
-第 1 步：进入 docker 配置目录
-```bash
-cd /var/apps/androidemu/target/docker
-```
-
-第 2 步：替换 PUBLIC_IP（将 `<NAS_IP>` 替换为你的 NAS 局域网 IP）
-```bash
-sed -i 's/PUBLIC_IP=127\.0\.0\.1/PUBLIC_IP=<NAS_IP>/g' docker-compose.yaml
-```
-
-第 3 步：重建 webrtc 容器
-```bash
-docker compose -p androidemu up -d --force-recreate webrtc
-```
-
-第 4 步：等待 10 秒
-```bash
-sleep 10
-```
-
-第 5 步：确认 PUBLIC_IP 已更新
-```bash
-docker inspect androidemu-webrtc --format '{{range .Config.Env}}{{println .}}{{end}}' | grep PUBLIC_IP
-```
-
-确认 `PUBLIC_IP` 为你的局域网 IP 后，重新打开云手机画面页面连接。
+外网访问时，飞牛反向代理只透传 TCP，WebRTC 的 UDP 媒体无法穿过；需要自备 STUN/TURN 并确保对应端口可达，否则会一直转圈。
 
 ### Q: 没有声音 / 声音很小
 
-A: **OPUS 音频编码器（Codec2）自 v3.8.9 起已修复**，默认启用。如仍无声音，请检查以下几点：
+A: 3.9.9 回传的是**安卓系统播放声音**（`audio_source=output`，Opus），不含麦克风。按顺序检查：
 
-1. **连接设置中需手动开启音频**：
-   - 电脑端（飞牛 Web 界面）：在穿云投屏的连接设置中勾选「音频」选项
-   - 手机端（穿云投屏 APP）：音频流透传，无需额外设置，确保 APP 版本支持音频
-2. **音量与宿主系统音量联动**：
-   - 最终音量 = 容器内音量 × 宿主系统音量
-   - 例如：容器内设 100%，但宿主系统音量只设 50%，实际输出按 50% 计算
-   - 请同时检查容器内媒体音量和宿主系统音量
+1. 连接设置里确认音频开关已打开
+2. 同时检查容器内媒体音量与浏览器/系统音量（最终音量是两者相乘）
+3. 容器内 Opus 编码器是否正常：`python3 /vol1/@appcenter/androidemu/server/audio_fix.py status`（守护每 30 秒巡检，Codec2 未启用会自动补）
+4. 看 `audio_fix.log` / `fncast.log` 是否有 `opus` 初始化失败
 
-3. **使用第三方控制/连接软件时**：
-   - 如果使用穿云投屏以外的软件（如 scrcpy、QtScrcpy、ADB 远程控制等）连接，请务必在该软件的设置中**关闭或禁用音频**，或根据软件说明正确配置音频
-   - 第三方软件可能不兼容穿云投屏的 Opus 音频流协议，强行开启可能导致连接失败或无声
-   - 穿云投屏 APP 和飞牛 Web 界面已内置音频支持，推荐使用官方客户端
-
-> 技术说明：v3.8.9 通过启用 Codec2 软件编解码器（setprop debug.stagefright.ccodec=1、debug.stagefright.c2software=1，重启 media 服务）使 redroid 容器内 swcodec 已带的 c2.android.opus.encoder 正常注册，修复了穿云投屏默认 OPUS 编码初始化失败的问题；audio_fix.py 守护进程每 30 秒巡检并自动补回。旧的"注入 OMX.google.opus.encoder / media_codecs_google_audio.xml"方案已弃用。
+技术说明：3.9.9 通过 `debug.stagefright.ccodec=1` 启用 Codec2 软件编码器，使 redroid 自带的 `c2.android.opus.encoder` 正常注册；音频与画面共用 fncast 的 WebRTC 通道。
 
 ### Q: 外网访问画面卡顿
 
-A: 外网通过飞牛反向代理时自动使用 WebSocket 投屏，帧率受上行带宽限制。如有公网 IP，建议直接映射 8443 端口使用 WebRTC 投屏。
+A: 飞牛反向代理只透传 TCP，WebRTC 媒体（UDP）无法直接穿过，外网画质与延迟取决于自备 TURN。3.9.9 没有 WebSocket/MJPEG 降级模式，也不内置 TURN；外网使用前请配置可用的 STUN/TURN 并确保端口可达，否则会一直转圈。
 
-### Q: 点击「终端」弹出打印页面
+### Q: 文件中心上传的 APK 怎么删除 / 安装失败怎么手动装？
 
-A: 这是穿云投屏前端的快捷键冲突 bug。已通过 RUNTIME_SHIM 屏蔽 `window.print()` 和 Ctrl+P 快捷键，点击终端不会再触发打印。
+A: 3.9.9 的文件中心不再使用第三方投屏容器的下载目录，上传文件落在安卓容器 `/data/local/tmp`，可直接管理：
 
-### Q: 审计日志加载失败
-
-A: 审计日志功能依赖穿云投屏后端的 `/api/audit` 接口，部分版本可能不支持。此为上游镜像功能，不影响核心投屏功能。
-
-### Q: 穿云投屏上传的APK文件怎么删除？点了「移除」还在
-
-A: 界面上的「移除」只是从当前安装任务里去掉，**不会删除云端文件中心的文件**。文件实际存在穿云投屏容器的 `/app/data/downloads/` 目录里，需要进容器删除：
-
-第 1 步：查看已上传的文件
 ```bash
-docker exec androidemu-webrtc ls -la /app/data/downloads/
+# 查看已上传的 APK
+docker exec androidemu-android ls -la /data/local/tmp/*.apk
+# 删除单个文件
+docker exec androidemu-android rm -f /data/local/tmp/你的应用.apk
+# 手动安装
+docker exec androidemu-android pm install -r /data/local/tmp/你的应用.apk
 ```
 
-第 2 步：删除所有APK（也可以指定文件名删除单个）
-```bash
-sudo docker exec androidemu-webrtc sh -c 'rm -rf /app/data/downloads/*'
-```
-
-第 3 步：清空文件元数据记录（否则下拉框还会显示文件名）
-```bash
-docker exec androidemu-webrtc sh -c 'echo "{}" > /app/data/files_meta.json'
-```
-
-删完刷新页面，「从信令云端选择已有文件」下拉框就空了。
-
-### Q: 穿云投屏上传APK后安装失败，怎么手动安装？
-
-A: 穿云投屏上传的APK存放在穿云投屏容器的 `/app/data/downloads/` 目录。如果界面安装失败，可以通过命令行手动安装：
-
-**第 1 步：查看已上传的APK文件**
-```bash
-sudo docker exec androidemu-webrtc ls -la /app/data/downloads/
-```
-
-**第 2 步：把APK复制到宿主机临时目录**
-```bash
-sudo docker cp androidemu-webrtc:/app/data/downloads/你的应用.apk /tmp/
-```
-
-**第 3 步：复制到安卓容器**
-```bash
-sudo docker cp /tmp/你的应用.apk androidemu-android:/data/local/tmp/
-```
-
-**第 4 步：在安卓容器内安装**
-```bash
-sudo docker exec androidemu-android pm install /data/local/tmp/你的应用.apk
-```
-
-**第 5 步（可选）：清理临时文件**
-```bash
-sudo docker exec androidemu-android rm /data/local/tmp/你的应用.apk
-sudo rm /tmp/你的应用.apk
-```
-
-> 以上命令已在 x86 和 ARM 平台验证通过。将 `你的应用.apk` 替换为实际的文件名。
+安装失败时先看 `pm install` 的报错：`INSTALL_FAILED_INVALID_APK` 多为包损坏，`INSTALL_FAILED_ABI_MISMATCH` 需换 64 位安装包，`INSTALL_FAILED_INSUFFICIENT_STORAGE` 清理容器空间。
 
 ### Q: 如何卸载
 
@@ -1689,7 +1517,7 @@ rm -rf /tmp/androidemu_*
 
 第 2 步：删除残留容器
 ```bash
-docker rm -f androidemu-android androidemu-webrtc 2>/dev/null
+docker rm -f androidemu-android 2>/dev/null
 ```
 
 ### Q: 视频为什么不走硬件解码？播放器提示「硬解失败已切换软解」
@@ -1709,7 +1537,7 @@ docker rm -f androidemu-android androidemu-webrtc 2>/dev/null
 
 ### Q: GPU 加速支持哪些硬件？OpenGL/Vulkan 呢？
 
-> 虚拟显卡（VMware SVGA / virtio-gpu / VirtualBox 等）及无真实 DRM 驱动的环境不再尝试 GPU 直通，安装阶段直接切换软件渲染（swiftshader，30fps / 长边 960），避免 `surfaceflinger` 反复崩溃导致安卓无法开机、面板长期 0 台在线。
+> 虚拟显卡（VMware SVGA / virtio-gpu / VirtualBox 等）及无真实 DRM 驱动的环境不再尝试 GPU 直通，安装阶段直接切换软件渲染（swiftshader，30fps 上限），分辨率与码率保持原生，避免 `surfaceflinger` 反复崩溃导致安卓无法开机、面板长期 0 台在线。
 OpenGL ES 渲染：主流 ARM SoC（Mali/Adreno/VideoCore）与 x86 AMD/Intel 均为硬件加速（实测 Mali Panfrost GLES 3.1、AMD radeonsi GLES 3.2）；x86 NVIDIA 装专有驱动时容器内无 DRI 节点，自动回退软件渲染。Vulkan：镜像内置 9 个厂商 HAL（intel/hasvk/radeon/nouveau/panfrost/freedreno/broadcom/virtio/lvp），现代硬件自动启用硬件 Vulkan（实测 Mali Panfrost 激活），旧设备回退软件 Vulkan。视频编解码见上一条（全软件）。
 
 ### 技术说明与开发踩坑
@@ -1719,7 +1547,6 @@ OpenGL ES 渲染：主流 ARM SoC（Mali/Adreno/VideoCore）与 x86 AMD/Intel �
 - **com.android.location.fused 不能禁用**：它是 LocationManagerService 的依赖项，禁用会导致 system_server 崩溃，安卓无法启动
 - **androidboot.use_memfd=1 在 redroid 12 上不安全**：会导致 LocationManagerService 崩溃，init 杀掉 zygote，内存从 600-700MB 降到 400MB，容器无法启动
 - **检测依赖应用应检测设备节点而非目录名**：应用中心显示名和实际目录名可能不一致，检测 `/dev/binder` 比检测 `/var/apps/binder_linux_driver` 更可靠
-- **WebSocket 代理必须覆盖所有 ws/wss URL**：不能只覆盖特定路径，否则通过网关访问时其他路径会直连 8443 端口导致跨域失败
 - **BusyBox su 会重置环境变量**：非 root 改造时不能用 su -c 内部 export 传递环境变量，应直接在 docker-compose environment 中设置
 - **禁用蓝牙要用 pm disable 而非 svc disable**：svc disable 会被系统自动重启，pm disable 才能禁用
 - **fnOS Docker 无宿主回环能力**：bridge 容器无法访问宿主局域网 IP，ADB 端口需要用 socat 转发
@@ -1727,21 +1554,17 @@ OpenGL ES 渲染：主流 ARM SoC（Mali/Adreno/VideoCore）与 x86 AMD/Intel �
 - **升级脚本必须健壮**：飞牛升级流程先执行旧版本 uninstall_init，任何命令失败或 stdout 输出都会导致「执行脚本出错且原因未知」，必须 set +e + 输出重定向 + 所有命令 || true
 - **CRLF 行尾会导致 Linux 脚本报错**：所有 shell/Python 脚本必须使用 LF 行尾，否则会出现 `$'\r': command not found`
 - **应用本体降权需注意进程间通信**：gateway.py 降权后 `is_mine(pid)` 只能检查当前用户进程，音频守护也必须降权到同一用户，否则会被反复拉起
-- **webrtc 容器不能 cap_drop ALL**：coturn/node 进程需要基础 capability，`cap_drop: ALL` 会导致容器反复崩溃重启、内存掉到 0B、UI 显示 502；只需 `cap_add: SYS_NICE` 即可
 - **redroid 容器不能强制 selinux=enforcing**：Docker 容器共享宿主机内核，容器内 SELinux 策略不完整，强制 enforcing 会拦截系统服务，导致容器崩溃、内存掉到 0B；保持默认 Disabled 是上游 redroid 的标准配置
-- **redroid 容器不能 ro.secure=1/adb.secure=1**：会影响穿云投屏通过 ADB 连接安卓容器，导致设备不在线；保持默认 ro.secure=0 是 redroid 容器的标准配置
-- **webrtc 容器不要用 host 网络模式**：3.8.8 曾因「bridge 容器 → 宿主局域网 IP 被 fnOS 拦截」改用 host，但实测 host 模式下 redroid 容器内的 Agent 只能经网桥网关连信令/TURN，ICE 协商路径不通（表现为 WebRTC 握手失败、设备不上线）；3.8.9 已改回 bridge，由宿主端口映射提供 8443/3478/TURN 中继段（固定 50000-50100），Agent 用 compose 服务名 `webrtc` 直连
-- **TURN 中继端口段的选取曾刻意保持 50000-50100 不避让（3.9.4 起默认段已收窄为 50000-50029，历史原因保留此记录）**：3.8.9 开发期曾把中继段改成 25000-25099 并加「自动避让」，理由是 Linux 临时端口段默认 32768-60999，只要 NAS 上任何进程的一个出网 UDP 连接用到段内端口（实测某 ARM NAS 上 `pxy` 占着 50054/UDP），Docker 逐端口绑定就会失败、整个 webrtc 容器停在 Created 起不来（现象是「装好了但设备一直不上线」，`docker ps` 里容器状态还不像崩溃）。**但该改动已撤销**：改端口段会改动 compose 的端口映射，直接破坏老用户已经配好的路由器转发/穿透规则，代价远大于收益。因此最终决定是**固定 50000-50100、不自动避让**，并在文档中如实说明该风险；确实撞端口时用 `scripts/set_ports.sh` 手动改，并同步路由器。同理，compose 的 `ports` 与容器内 `COTURN_MIN_PORT/COTURN_MAX_PORT` 必须同步改（coturn 不支持端口转换）
+- **redroid 容器不能 ro.secure=1/adb.secure=1**：会阻断 fncast 的 adb 连接与 scrcpy 通道，设备卡片会一直离线；保持默认 ro.secure=0 是 redroid 容器的标准配置
 - **FPK 顶层 `scripts/` 目录飞牛不会部署**：实测该机器上 30+ 个应用的安装目录结构都是 `cmd/ config/ etc→ home→ ICON* LICENSE manifest meta→ target→ tmp→ var→ wizard/`，没有 `scripts/`。历史上我们放在 FPK 顶层 `scripts/` 的 Go 版统一守护与 supervisor **从未落地过**（cmd/main 每次启动只记一句「未找到脚本」），3.8.9 起已把这些二进制移出包并清理启动入口；要发布可执行文件必须放进 `app/`（会随 `app.tgz` 落到 `${TRIM_APPDEST}/`）
 - **OPUS 编码器靠 Codec2 启用**：redroid 镜像内 opus 库（/system/lib64/libcodec2_soft_opusenc.so）与 swcodec 的 c2.android.opus.encoder 均存在，但默认未启用 Codec2 软件编解码器；3.8.9 通过 setprop debug.stagefright.ccodec=1 + c2software=1 并重启 media 服务启用（无需再注入 OMX 别名，旧的 media_codecs_google_audio.xml 方案已弃用）
 - **privileged 下 cap_drop 无效，seccomp 才是可用的收敛手段**：实测 `privileged: true` + `cap_drop` 时容器内 CapEff 仍是全量 `0x1ffffffffff`（Docker 记录 CapDrop 但不生效），因此无法用减能力的方式给 privileged 容器收窄权限；但 `security_opt: seccomp=<profile>` 在 privileged 下**会生效**（容器内 `Seccomp: 2`），3.8.9 即用此方式屏蔽内核模块加载/kexec/reboot/swap/改时间等调用
-- **no-new-privileges 本应用未启用**：实测该选项会破坏 redroid 与 webrtc 容器内进程权限（音视频编码、信令异常），故两个容器均已移除；提权防护改由“ADB 仅绑 127.0.0.1 + 收紧容器内 userdebug su + webrtc 容器非特权运行 + redroid 容器自定义 seccomp 过滤（3.8.9）”实现
-- **穿云投屏入口脚本是整份 fork，必须跟上游 drift**：本应用用 `entrypoint_custom.sh` 替换上游 `/app/entrypoint.sh`（为修 coturn 只监听网桥 + 加降权/JS 注入），代价是上游新增的入口契约不会自动跟进——实测上游已新增 `CLOUDPHONE_DEVICE_SECRET`（设备注册密钥），3.8.9 已补透传并在 agent 端携带 `-device-secret`。**每次上游镜像更新后应 diff 一次上游 entrypoint**：`docker run --rm --entrypoint cat <img> /app/entrypoint.sh`
+- **no-new-privileges 本应用未启用**：实测该选项会破坏 redroid 容器内进程权限（音视频编码异常），故未启用；提权防护改由“ADB 仅绑 127.0.0.1 + 收紧容器内 userdebug su + fncast 以包用户非特权运行 + redroid 容器自定义 seccomp 过滤”实现
 - **keystore 修复必须容忍文件不存在**：`/data/misc/keystore/persistent.sqlite` 是 keystore2（Android 11+）的库；若按「属主不对=损坏」判，Android 9/10（无此文件）会被判损坏 → 每 60 秒删库重启容器 → 无限重启循环。3.8.9 起改为「文件不存在=不适用，跳过」
 - **网关资源改写正则要容忍子目录**：上游前端资源从 `/assets/<name>.js` 换成 `/assets/js/chunk-*.js` 时，扁平正则会让 `?v=` 缓存戳失效（旧 chunk 被缓存）；3.8.9 起字符类含 `/`，是严格超集
-- **`docker logs` 恒为空是设计结果，不是故障**：compose 设了 `androidboot.console=0`（3.3.6 为省性能关闭串口控制台），Android 启动日志只进**容器内 logcat**（实测 docker logs 0 字节、logcat 1.4 万行）。因此任何"grep docker logs 找启动错误"的检测都会永久失效——3.8.9 之前 webrtc_watchdog 的 GPU 自动回退就是这么失效的（且回退后还重建错了容器）。启动问题请用 `bash scripts/boot_guard.sh once` 与 `var/boot_diag.status`
+- **`docker logs` 恒为空是设计结果，不是故障**：compose 设了 `androidboot.console=0`（3.3.6 为省性能关闭串口控制台），Android 启动日志只进**容器内 logcat**（实测 docker logs 0 字节、logcat 1.4 万行）。因此任何"grep docker logs 找启动错误"的检测都会永久失效——3.8.9 之前旧 watchdog 的 GPU 自动回退就是这么失效的（且回退后还重建错了容器）。启动问题请用 `bash scripts/boot_guard.sh once` 与 `var/boot_diag.status`
 - **开机卡死要有持续守护，不能只靠一次性检查**：`fix_gpu_perms.sh` 只在安装流程跑一次，错过窗口（容器还没起 / 崩溃还没发生）就不再补救；3.8.9 起由 `boot_guard.sh` 持续巡检，判定依据是「boot 卡住超阈值 **且** logcat 有 GPU/DRM 证据」，两个条件同时满足才自动回退软件渲染并重建 **redroid** 容器（一次性标记防循环）
-- **镜像版本必须单一可信源，禁止在多处写死**：`app/docker/runtime.conf` 是「用哪个 Android 版本 / 哪个上游镜像」的唯一配置点（`ANDROID_VER` 支持 9~16，镜像名按 redroid 官方命名自动拼出；穿云投屏镜像按 `WEBRTC_DIGEST` **随包 digest 锁定**——上游只发 `:latest` 浮动标签，锁定后上游推送新镜像不影响已装用户，配置与镜像版本始终对应；跟随上游更新 = 换 digest 随新版应用包发布，`ANDROIDEMU_WEBRTC_DIGEST` 环境变量可临时覆盖）。所有脚本经 `scripts/rtconf.sh` 取值，`tune_compose.sh` 负责把配置写进 compose 的 `image:` 行，`pull_image.sh` 按 digest 拉取后回打 CANON tag、`upgrade_init` 在锁定时跳过 latest 刷新。**换版本只改这一个文件**（`bash scripts/rtconf.sh show` 可查看当前生效值，`ANDROIDEMU_ANDROID_VER=13` 之类的环境变量可临时覆盖）。这样新增 Android 版本不需要改任何代码，也不会把某个版本写死在某个脚本里
+- **镜像版本必须单一可信源，禁止在多处写死**：`app/docker/runtime.conf` 是「用哪个 Android 版本 / 哪个 redroid 镜像」的唯一配置点（`ANDROID_VER` 支持 9~16，镜像名按 redroid 官方命名自动拼出）。所有脚本经 `scripts/rtconf.sh` 取值，`tune_compose.sh` 负责把配置写进 compose 的 `image:` 行；换版本只改这一个文件（`bash scripts/rtconf.sh show` 可查看当前生效值，`ANDROIDEMU_ANDROID_VER=13` 之类的环境变量可临时覆盖）。3.9.9 的 fncast 随应用包提供，不再有第三方画面服务镜像 digest 需要锁定。
 - **版本相关能力要按「能力探测」启停，而不是按版本号打补丁**：例如音频 Codec2 修复先判断平台是否使用 Codec2 框架（`ro.build.version.sdk >= 29` 或探测到 Codec2 库/属性），不适用时明确说明并跳过，而不是误报成"缺少 Opus 编码器库"；`su` 加固按候选路径探测（`/system/xbin/su`、`/system/bin/su`、`/sbin/su`）；houdini 下载地址按实际 Android 版本拼装。版本相关资产（GMS 载体包、houdini 各版本包）按版本分别提供：GMS 目前覆盖 Android 10 / 11 / 12，其余版本缺失时脚本会明确跳过而不是硬套
 
 ---
@@ -1752,11 +1575,11 @@ OpenGL ES 渲染：主流 ARM SoC（Mali/Adreno/VideoCore）与 x86 AMD/Intel �
 
 1. **音频**：OPUS 音频编码器（Codec2）自 v3.8.9 起已修复，默认开启；3.9.2 修复了容器重启后音频修复守护锁竞争失效的问题（重启后自动自愈）。注意：音量大小与宿主系统实际音量匹配（容器内设100但宿主系统只设50，则按50输出）
 7. **视频编码/解码**：**硬件编码与硬件解码默认开启**，按 `vainfo` 实际能力生效；驱动不支持、尺寸超限或宿主 DRI 节点不可访问时分别自动回退软编/软解。尺寸上限按驱动分档，不按厂商一刀切。硬编可在安装向导关闭，硬解用 `hwenc_ctl.sh decode off` 关闭。
-2. **外网访问**：飞牛反向代理只透传 TCP，WebRTC 媒体流（UDP）无法通过，自动降级为 WebSocket 投屏
-3. **飞牛 APP**：部分版本 WebView 对 WebSocket 代理支持有限，建议用手机浏览器
+2. **外网访问**：飞牛反向代理只透传 TCP，WebRTC 媒体流（UDP）无法直接通过，需要自备 STUN/TURN，不再提供 WebSocket 降级
+3. **飞牛 APP**：部分版本 WebView 对 WebRTC 支持有限，建议用手机浏览器
 4. **ARM 应用兼容性**：含反模拟器检测或复杂 JIT 的 ARM64 应用可能闪退（属翻译层能力边界）
 5. **redroid 特权模式**：安卓主容器需要 privileged（redroid 上游官方要求，非特权方案实测无法开机），但仅作用于容器内部，应用本体不申请宿主 root
-6. **穿云投屏设备数量授权**：免费版有设备数量限制，付费仅增加设备数量，不影响功能
+6. **投屏授权**：3.9.9 为自研 fncast，无第三方授权、无设备数量限制、无激活码
 
 ---
 
@@ -1765,9 +1588,9 @@ OpenGL ES 渲染：主流 ARM SoC（Mali/Adreno/VideoCore）与 x86 AMD/Intel �
 1. **发布者邮箱**：andforlin@foxmail.com
 2. **建议、问题反馈问卷**：https://wj.qq.com/s2/28029808/2aab/
 3. **交流、反馈和内测体验 QQ 群**：https://qm.qq.com/q/DF7nsBatFu
-4. **redroid 容器和穿云投屏容器作者的容器专门反馈链接**：见「致谢和导向链接」章节
+4. **源码与构建问题**：https://github.com/lin1740/fnos-android-emulator/issues
 
-> 提供的反馈链接和渠道除第四条以外都会回复，因为第四条是对容器的问题和建议的专门反馈渠道，与软件本身无关；如果在反馈之后后续处理结果不满意或者想为软件添砖加瓦的，你可以使用源代码进行修改，按照飞牛官方打包教程之后还是按照前三条的反馈链接和渠道进行上传，发布者对上传的代码进行审计之后，会邀请你一起成为贡献者，为软件作出奉献；也感谢对软件本身的问题提出反馈、建议或者提供实质性帮助的人员。具体详见官方网站：https://www.lin1740.de5.net/
+> 前三条渠道都会回复；GitHub Issues 适合代码、构建与兼容性问题。如果在反馈之后对处理结果不满意，或想为软件添砖加瓦，可以直接使用仓库源码修改，按飞牛官方打包教程打包后通过前三条渠道提交；发布者审计后会邀请你一起成为贡献者。具体详见官方网站：https://www.lin1740.de5.net/
 
 ---
 
@@ -1878,65 +1701,56 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o gat
   - libndk_translation（Google 官方 NDK 翻译层）：Google 专有组件，随 redroid 镜像内置，许可条款见 Google 相关协议
   - libhoudini（Intel 翻译层，v3.8.1+ 自动下载）：Intel 专有组件，从公开渠道下载，许可条款见 Intel 相关协议
 
-#### 2. scrcpy-over-webrtc（穿云投屏 / 云手机画面服务）
-- 项目地址：https://github.com/hqw700/ScrcpyOverWebRTC
-- 原作者：hqw700（buutuu）
-- 许可证状态：
-  - 前端源码（web-app）：[MIT License](https://opensource.org/licenses/MIT)
-  - 官方二进制核心组件（服务端、Agent 部署包、APK 运行环境）：仅供个人学习交流、技术研究与非商业测试使用
+#### 2. fncast（自研投屏服务）
+- 项目地址：https://github.com/lin1740/fnos-android-emulator
+- 作者：本项目（键盘敲粥香 / lin1740）
+- 许可证：[MIT License](https://opensource.org/licenses/MIT)（自研 Go 服务、前端页面与投屏控制逻辑）
 - 主要直接依赖：
   - scrcpy（作者：Genymobile）：[Apache 2.0](https://github.com/Genymobile/scrcpy/blob/master/LICENSE)，项目地址：https://github.com/Genymobile/scrcpy
-  - ya-webadb / Tango（作者：yume-chan）：[MIT](https://github.com/yume-chan/ya-webadb/blob/master/LICENSE)，项目地址：https://github.com/yume-chan/ya-webadb
   - Pion WebRTC（作者：pion 组织）：[MIT](https://github.com/pion/webrtc/blob/master/LICENSE)，项目地址：https://github.com/pion/webrtc
-  - xterm.js（作者：xtermjs 组织）：[MIT](https://github.com/xtermjs/xterm.js/blob/master/LICENSE)，项目地址：https://github.com/xtermjs/xterm.js
-  - coturn TURN 服务器（作者：coturn 项目）：[BSD 3-Clause](https://github.com/coturn/coturn/blob/master/LICENSE)，项目地址：https://github.com/coturn/coturn
 - 主要传递依赖（仅列重要组件，完整列表以各项目官方声明为准）：
   - Go 语言运行时及标准库：BSD，项目地址：https://go.dev/
-  - 前端框架及工具库（React/Vue 等）：MIT，详见前端 package.json
-  - WebRTC 相关 Go 库（pion 系列）：MIT，项目地址：https://github.com/pion
-  - 日志、配置、WebSocket 等 Go 第三方库：MIT / Apache 2.0，详见 go.mod
+  - 日志、配置等 Go 第三方库：MIT / Apache 2.0，详见 go.mod
+- 说明：3.9.9 起不再依赖任何第三方投屏镜像、agent、coturn 或投屏授权组件，也不内置 TURN 中继
 
 #### 3. 本项目打包脚本和配置
 - 项目地址：https://github.com/lin1740/fnos-android-emulator
 - 原作者：键盘敲粥香（lin1740）
 - 许可证：[Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0)
   > 简要说明：Apache License 2.0 允许任何人免费使用、复制、修改、合并、发布、分发、再许可和销售本软件的副本，前提是保留版权声明、许可证副本和 NOTICE 文件（如有），并声明对原文件的修改。本软件按"现状"提供，不提供任何明示或默示的担保。该许可证包含明确的专利授权条款。
-- 包含：docker-compose 配置、安装/升级脚本、Go 网关（gateway_amd64/arm64）、状态页、性能优化脚本、中继端口预检（turn_ports）、语言时区修正（fix_locale）、GPU 渲染模式切换（switch_render）等（均为本项目自行开发，适配飞牛 fnOS 平台）
+- 包含：docker-compose 配置、安装/升级脚本、Go 网关（gateway_amd64/arm64）、fncast 投屏服务、状态页、性能优化脚本、语言时区修正（fix_locale）、GPU 渲染模式切换（switch_render）等（均为本项目自行开发，适配飞牛 fnOS 平台）
 - 项目源码链接：见飞牛应用中心本应用详情页的「发布者」蓝色链接，或应用介绍中的项目链接
-- 说明：本应用未自行开发 UI 界面，画面管理页面依赖穿云投屏（scrcpy-over-webrtc）的原生 UI，该 UI 不在本项目修改范围内
+- 说明：面板 UI、投屏页面与 fncast 服务均为本项目自行开发，不依赖任何第三方投屏 UI
 
-> **许可提示**：穿云投屏官方二进制核心组件仅供个人学习交流、技术研究与非商业测试使用，商用前请与作者确认授权；libndk_translation 和 libhoudini 为厂商专有组件，仅随镜像使用或自动下载，不进行再分发。
+> **许可提示**：fncast 为项目自研组件，采用 MIT 许可证，不涉及上游商用授权；libndk_translation 和 libhoudini 为厂商专有组件，仅随镜像使用或自动下载，不进行再分发。
 
 ### 免责声明
 
 1. 本项目为非官方第三方应用，按"现状"（AS IS）提供，使用风险自负。
 2. 本项目仅用于学习和研究目的，不得用于任何违法用途。
 3. 使用本应用产生的任何数据丢失、系统故障、服务中断等问题，发布者不承担任何责任。
-4. 应用内集成的第三方组件（redroid、穿云投屏等）由各自作者维护，其功能、稳定性和合规性不受本项目控制。
+4. 应用内集成的第三方组件（如 redroid、scrcpy 等）由各自作者维护，其功能、稳定性和合规性不受本项目控制；fncast 为本项目自研组件。
 5. 用户应自行备份重要数据，本应用不对容器内数据的安全性和完整性做出保证。
-6. 本应用本身不主动收集您的个人隐私数据，所有运行数据均存储在您的本地设备中。但请注意，用户在使用穿云投屏等第三方授权服务时，您的设备标识、网络请求等必要数据会发送至上游官方服务器用于授权校验和信令连接，具体请遵循上游服务的隐私政策。
+6. 本应用本身不主动收集您的个人隐私数据，所有运行数据均存储在您的本地设备中。3.9.9 不包含任何第三方投屏授权校验或上游信令服务器，投屏连接只在您的 NAS 与浏览器之间建立。
 7. **关于 GMS（谷歌移动服务）**：GMS（Google Mobile Services）包括 Google Play 服务、Google Play 商店、Google 服务框架等组件，均为 Google LLC 的专有软件，受著作权法和相关国际条约保护。本应用安装包本身**不包含任何 GMS 二进制文件**，仅在用户主动选择"安装 GMS 服务"后，运行时从独立的 GMS 文件载体镜像中提取文件安装到安卓容器。用户选择安装 GMS 即表示您已阅读并理解：(1) GMS 的使用需遵守 Google 的相关服务条款和隐私政策；(2) 本项目未获得 Google 的官方授权或 MADA 认证，GMS 的分发和使用可能存在法律风险，仅限个人学习和研究用途；(3) GMS 安装后可能与部分应用或系统组件存在兼容性问题，由此导致的功能异常、数据丢失或系统不稳定，本项目不承担责任；(4) 如您用于商业用途或大规模分发，需自行获得 Google 的正式授权，否则可能面临法律风险。建议商业用户优先考虑 microG 等开源合规替代方案。
 
 ### 开源义务说明
 
 1. **GPL-2.0 组件义务**：redroid-modules（内核模块）及容器内 Linux 内核相关代码遵循 GPL-2.0 许可证。本应用仅运行时从公开仓库拉取 redroid 镜像，不修改、不重分发其源码与二进制。在法律定性上属于“单纯聚合”，不构成衍生作品。 但用户若自行修改、重编译或再分发上述 GPL-2.0 组件，需严格遵守 GPL-2.0 的开源义务（包括公开修改后的源码、保留版权声明等）。
 2. **Apache 2.0 组件义务**：AOSP、scrcpy 等遵循 Apache 2.0 许可证的组件，再分发时须保留版权声明、许可证副本和 NOTICE 文件。
-3. **MIT / BSD 组件义务**：ya-webadb、Pion WebRTC、xterm.js、coturn、Go 标准库等遵循 MIT 或 BSD 许可证的组件，再分发时须保留版权声明、许可证声明和免责声明。MIT/BSD 许可证较为宽松，允许修改、再分发和商用，但必须保留原始版权和许可声明。
+3. **MIT / BSD 组件义务**：Pion WebRTC、Go 标准库等遵循 MIT 或 BSD 许可证的组件，再分发时须保留版权声明、许可证声明和免责声明。MIT/BSD 许可证较为宽松，允许修改、再分发和商用，但必须保留原始版权和许可声明。
 4. **专有组件**：libndk_translation（Google）、libhoudini（Intel）为厂商专有组件，本应用不进行再分发，仅随上游镜像使用或运行时自动下载；用户应遵守对应厂商的使用条款。
-5. **穿云投屏组件**：前端源码为 MIT 许可证，可自由二次开发；官方二进制核心组件仅供个人学习交流、技术研究与非商业测试使用。
-⚠️ 【商用警告】：如果您计划将此软件用于任何商业环境（包括但不限于公司内部商业使用、对外提供商业云手机服务等），请务必事先联系上游作者 hqw700 获取商业授权，或者将核心组件替换为允许商用的开源替代方案。
-   > **商用界定参考**：凡涉及金钱利益或企业/组织经营用途的使用均属商用，包括但不限于：付费销售/订阅、对外收费服务、企业内部经营使用、预装到硬件一并销售、广告/数据变现、作为定制开发交付物等。个人学习研究和家庭非经营性使用一般不视为商用。GMS服务的商用还需额外获得Google的MADA等正式授权。
-6. **本项目代码**：打包脚本和配置以 Apache License 2.0 开放，可自由使用、修改和分发，须保留版权声明、许可证副本和 NOTICE 文件（如有），并声明对原文件的修改。
+5. **本项目代码**：打包脚本、配置与 fncast 自研服务以 MIT / Apache License 2.0 开放，可自由使用、修改和分发，须保留版权声明、许可证副本和 NOTICE 文件（如有），并声明对原文件的修改。
 
 ### 其他说明
 
-1. **关于商标与标识**：redroid、穿云投屏、scrcpy、WebRTC 等名称及相关标识的商标权、著作权均归各自原作者或组织所有，本项目仅在技术集成层面使用这些名称进行说明，不主张任何商标权利，也不暗示与上述项目存在官方合作或背书关系。
+1. **关于商标与标识**：redroid、scrcpy、WebRTC、Pion 等名称及相关标识的商标权、著作权均归各自原作者或组织所有，本项目仅在技术集成层面使用这些名称进行说明，不主张任何商标权利，也不暗示与上述项目存在官方合作或背书关系。
 2. **关于项目背书**：本项目对上游开源组件的集成和使用，仅代表技术层面的兼容性适配，不代表上游作者对本项目的认可、推荐或背书；各上游组件的质量、安全性及更新维护由其原作者负责。
 3. **关于上游变更**：上游开源项目可能随版本迭代调整功能、接口或许可证条款，本项目将尽力跟进适配，但不对上游变更导致的兼容性问题或许可状态变化承担责任；如遇重大变更，建议以各上游项目官方公告为准。
 4. **关于组件完整性**：本应用运行时从公开容器仓库拉取上游官方镜像，不对镜像内代码进行修改或二次打包；如用户自行替换或修改上游镜像，由此产生的功能异常或合规问题由用户自行负责。
 5. **关于专利授权**：Apache 2.0 许可证包含贡献者的专利授权条款，MIT 和 BSD 许可证不涉及明确的专利授权；用户在使用、修改或再分发相关组件时，应自行评估专利风险。
 6. **关于出口管制**：本项目涉及的部分编解码、加密技术可能受某些国家或地区的出口管制法规约束，用户在跨境使用或再分发时，应确保遵守所在地的相关法律法规。
-7. **关于遗漏与勘误声明**：由于上游开源项目的依赖关系较为复杂，部分传递依赖或子组件的许可证信息、项目链接可能未能在本章节中逐一完整列举或准确标注。若您发现有应列而未列的开源项目、许可证状态有误，或项目链接存在错误，我们深表歉意，欢迎通过下方「问题、建议反馈链接和渠道」中的任意渠道（第 4 条上游组件专门反馈渠道除外）告知我们，我们将在核实后及时补充、更正。
+7. **关于遗漏与勘误声明**：由于上游开源项目的依赖关系较为复杂，部分传递依赖或子组件的许可证信息、项目链接可能未能在本章节中逐一完整列举或准确标注。若您发现有应列而未列的开源项目、许可证状态有误，或项目链接存在错误，我们深表歉意，欢迎通过下方「问题、建议反馈链接和渠道」中的任意渠道告知我们，我们将在核实后及时补充、更正。
 8. **关于源代码发布**：本项目的打包脚本和配置以 Apache License 2.0 开放，但源代码的发布可能基于实际情况酌情处理。例如，内测版本的源代码可能因稳定性、安全性或其他原因暂不公开，公测版本的源代码通常会同步发布至本仓库。具体以本仓库实际发布的内容为准。
 
 ---
@@ -1946,14 +1760,15 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o gat
 ### 导向链接
 
 1. redroid 容器项目链接：https://github.com/remote-android/redroid-doc
-2. 穿云投屏容器项目链接：https://github.com/hqw700/ScrcpyOverWebRTC
-3. 穿云投屏官方文档：https://webrtc-phone.com/docs/
-4. 穿云投屏官方网站：https://webrtc-phone.com/
-5. 安卓模拟器（国内版）官方网站：https://www.lin1740.de5.net/
+2. scrcpy 项目链接：https://github.com/Genymobile/scrcpy
+3. 安卓模拟器（国内版）项目与源码：https://github.com/lin1740/fnos-android-emulator
+4. 安卓模拟器（国内版）官方网站：https://www.lin1740.de5.net/
 
 ### 致谢
 
 - [redroid 项目] — Android in Docker
-- [穿云投屏 scrcpy-over-webrtc] — WebRTC 画面服务
+- [scrcpy] — 视频采集与低延迟控制通道
+- [Pion WebRTC] — WebRTC 传输
+- fncast — 本项目自研投屏服务
 - 飞牛 fnOS 开发社区
 - QQ 用户「还得你老汪」— 提供 ARM 实机设备，支持双平台真机测试与适配验证
