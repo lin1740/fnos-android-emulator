@@ -17,9 +17,10 @@
 
 1. 修复了投屏每分钟断流的问题：pid 文件丢失时 `boot_guard` 每 60 秒误拉起第二份投屏进程并打断 scrcpy；现改为 pid + 进程名双重判定、`start` 幂等，实测连续 602 秒 10,368 帧、0 次 EOF。
 2. 优化了画面传输与资源占用：优先走 scrcpy 低延迟通道（约 27~30fps），异常回退 `screenrecord`；保持原生 576×1280、上限 45fps，不再额外运行投屏容器，参考 NAS 空闲容器约 16% CPU、691MiB。
-3. 新增了 18445 HTTP / 18446 HTTPS 控制台端口、可选的外网媒体直连端口段 `51000-51100/UDP` 和 `FNCAST_STUN` 配置；ADB 5556 默认仅本机。
-4. 删除了第三方投屏镜像、cloudphone-agent、设备数授权和内置 TURN/coturn；8443/3478、旧版 TURN 中继段和 26000 媒体端口不再使用。
-5. 替换了投屏服务：由穿云投屏（独立 `androidemu-webrtc` 容器，scrcpy-over-webrtc 0.4.3）替换为自研 fncast（Go + Pion，MIT），Android 容器只跑 redroid；音频改为系统播放音 `audio_source=output`、Opus 64kbps，不含麦克风。
+3. 优化了 GPU 直通与硬件编解码：GPU 直通按实际驱动能力判定，AMD/Intel/ARM 驱动齐全即可启用，不再按厂商一刀切；硬编/硬解按 `vainfo` 能力启用，不支持时自动回退软件编解码。
+4. 新增了 18445 HTTP / 18446 HTTPS 控制台端口、可选的外网媒体直连端口段 `51000-51100/UDP` 和 `FNCAST_STUN` 配置；ADB 5556 默认仅本机。
+5. 删除了第三方投屏镜像、cloudphone-agent、设备数授权和内置 TURN/coturn；8443/3478、旧版 TURN 中继段和 26000 媒体端口不再使用。
+6. 替换了投屏服务：由穿云投屏（独立 `androidemu-webrtc` 容器，scrcpy-over-webrtc 0.4.3）替换为自研 fncast（Go + Pion，MIT），Android 容器只跑 redroid；音频改为系统播放音 `audio_source=output`、Opus 64kbps，不含麦克风。
 
 > 备注：安装包内仍保留 `26000/udp` 旧映射，但 fncast 不使用，可在 `app/docker/docker-compose.yaml` 中删除。
 
