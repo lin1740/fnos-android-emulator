@@ -9,7 +9,7 @@
 Run an Android 12 virtual machine on fnOS with one click, remote control via browser, supporting WebRTC screen casting, ADB connection, APK installation, file management, and more.
 
 Based on an Android container (redroid) + host-side self-developed fncast casting service, adapted for the fnOS unified gateway; no third-party casting image or licensed component is required.
-<img width="1288" height="891" alt="firefox exe_20261128_173237" src="https://github.com/user-attachments/assets/04f97a04-5c0f-4567-aebe-8ec5c30f4f35"
+<img width="1288" height="891" alt="firefox exe_20261128_173237" src="https://github.com/user-attachments/assets/83d88119-f6e9-44d8-8b60-7a299f4fe1ae" />
 
 ### What's new in 3.9.9
 
