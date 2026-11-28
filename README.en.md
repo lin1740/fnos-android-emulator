@@ -13,14 +13,12 @@ Based on an Android container (redroid) + host-side self-developed fncast castin
 
 ### What's new in 3.9.9
 
-- The casting service is now self-developed **fncast** (Go + Pion, MIT); it no longer uses Cloud Phone casting, cloudphone-agent, or any third-party casting license
+- The casting service is now self-developed **fncast** (Go + Pion, MIT); it no longer uses any third-party casting image, agent, or license
 - Video comes from the **scrcpy low-latency channel**, with fallback to `screenrecord`; audio returns Android system playback as Opus
-- Ports are now **18445 (HTTP) / 18446 (HTTPS)**; built-in TURN/coturn and the 8443/3478/50000 range are removed
+- Ports are now **18445 (HTTP) / 18446 (HTTPS)**; built-in TURN/coturn and the legacy relay port range are removed
 - Fixed the "disconnect every minute" bug: a missing pid file made `boot_guard` start a second casting process every 60 seconds and break scrcpy. Measured: 10,368 frames over 602 seconds, zero EOF
 - Resolution stays native 576×1280; it is no longer lowered to chase frame rate; frame rate capped at 45fps
 - GPU passthrough is capability-based: AMD/Intel/ARM with complete drivers are enabled, no vendor-wide switch
-
-> Some early FAQ entries below still mention Cloud Phone / TURN / 8443 as historical context. The current ports, architecture, and operation are defined by this section, "Port Reference", and "Container Architecture".
 
 ---
 
@@ -66,7 +64,7 @@ Based on an Android container (redroid) + host-side self-developed fncast castin
 - Browser-based remote control (no client): WebRTC (H.264/Opus); video prefers the low-latency scrcpy channel with screenrecord fallback
 - fnOS unified gateway integration: one-click from App Center, login state injected
 - ADB debugging (5556), file manager, terminal, serial console (off by default)
-- Self-developed fncast casting service: no Cloud Phone agent; supports multi-device management
+- Self-developed fncast casting service: no third-party casting agent; supports multi-device management
 
 **Install & operations**
 - Pre-install checks: binder driver, memory (<1GB blocks), Docker, disk (<2GB blocks), GPU capability
@@ -80,7 +78,7 @@ Based on an Android container (redroid) + host-side self-developed fncast castin
 - App itself runs non-root (Go gateway under a low-privilege user)
 - Container "fresh-phone profile": user build, release-keys, ro.debuggable=0, no su/magisk
 - seccomp hardening: blocks kernel module load, kexec, reboot, clock changes affecting the whole NAS
-- Least privilege: webrtc keeps only CAP_SYS_NICE; security.status audit trail generated per deploy
+- Least privilege: fncast runs as the package user with no extra capabilities; security.status audit trail generated per deploy
 
 **Compatibility**
 
@@ -95,13 +93,13 @@ This application uses the following ports. Only 18445 is automatically reverse-p
 
 | Port | Protocol | Purpose | LAN Use | External Access |
 |------|----------|---------|---------|-----------------|
-| 18445 | TCP | HTTP console + WebRTC signaling | Auto (fnOS reverse proxy) | Requires manual reverse proxy / tunnel |
-| 18446 | TCP | HTTPS console + WebRTC signaling (self-signed) | Auto | Requires manual reverse proxy / tunnel |
+| 18445 | TCP | HTTP console + fncast control signaling | Auto (fnOS reverse proxy) | Requires manual reverse proxy / tunnel |
+| 18446 | TCP | HTTPS console + fncast control signaling (self-signed) | Auto | Requires manual reverse proxy / tunnel |
 | 5556 | TCP | ADB debugging (external adb connect) | **Localhost only by default** (manual open required for LAN) | Not recommended for the Internet |
 
 > **Notes:**
 > - The fnOS App Center `service_port` declares 18445 for the unified gateway reverse proxy — it does not mean the app only listens on this one port.
-> - 3.9.9 removes the built-in TURN/coturn service and the 8443/3478/50000 ports; media prefers P2P, and complex NAT traversal requires your own STUN/TURN via environment variables.
+> - 3.9.9 removes the built-in TURN/coturn service and the legacy relay ports; media prefers P2P, and complex NAT traversal requires your own STUN/TURN via environment variables.
 > - ADB 5556 is forwarded by the host to the Android container's port 5555 — not a Docker mapping; it listens on `127.0.0.1` by default.
 > - 18445 and 18446 work automatically on the LAN with no extra configuration; HTTPS uses a self-signed certificate, confirm it once in the browser.
 > - Upgrades do not change configured HTTP/ADB ports; to change them manually, use `bash /vol1/@appcenter/androidemu/scripts/set_ports.sh`.
@@ -199,11 +197,13 @@ Both the Android container image and the streaming image are **no longer tied to
 
 **The same image exists locally under several names (tag aliases)** — intentional, and they share one image ID, so no extra disk usage:
 
-| Purpose | Android container image | Streaming image |
-|---|---|---|
-| Mirror-normalized name | `docker.fnnas.com/redroid/redroid:12.0.0-latest` | `docker.fnnas.com/buutuu/scrcpy-over-webrtc:latest` |
-| Upstream name | `redroid/redroid:12.0.0-latest` | `buutuu/scrcpy-over-webrtc:latest` |
-| Local cache name | `androidemu-cache/redroid:12` | `androidemu-cache/webrtc:latest` |
+| Purpose | Android container image |
+|---|---|
+| Mirror-normalized name | `docker.fnnas.com/redroid/redroid:12.0.0-latest` |
+| Upstream name | `redroid/redroid:12.0.0-latest` |
+| Local cache name | `androidemu-cache/redroid:12` |
+
+- 3.9.9 ships fncast in the app package; no screen-service image is pulled.
 
 - Why keep several names: each pull is tagged with the mirror that served it, so you can tell where an image came from when troubleshooting; upgrade/rollback/uninstall match names exactly so other apps' images are never touched; if one mirror dies you can start from another alias without re-downloading.
 - To pin mirrors: export `ANDROIDEMU_MIRRORS="docker.fnnas.com docker.1ms.run"` (space separated, tried in order) before installing.
@@ -269,7 +269,7 @@ After installation, you can verify whether GMS was installed successfully via:
 
 **Method 1: Check App List**
 
-Open scrcpy-over-webrtc; the "Play Store" (Google Play Store) icon should appear in the Android app list.
+Open the fncast panel; the "Play Store" (Google Play Store) icon should appear in the Android app list.
 
 **Method 2: Command Line Check**
 
@@ -574,9 +574,7 @@ This app has multiple built-in performance optimizations to reduce access and us
 
 ### 1. Process Priority Boost
 
-webrtc signaling service and TURN relay service both start with `nice=-10` (higher than default priority), reducing CPU scheduling latency, avoiding screen stutter.
-
-> Technical detail: Docker containers default drop `CAP_SYS_NICE`, this app explicitly adds `cap_add: SYS_NICE` in compose, this capability only affects process scheduling priority, not device/network/filesystem access.
+fncast runs as a single host process and schedules capture/encode for low latency; the container is roughly 16% CPU and 691 MiB idle on the reference NAS, so no extra `SYS_NICE` capability is required.
 
 ### 2. Background Service Streamlining
 
@@ -750,7 +748,7 @@ docker exec -u 0 androidemu-android setprop persist.sys.serialconsole 0
 │  │  (redroid)       │  │                 │  │
 │  │                  │  │  HTTP  :18445   │  │
 │  │  Android 12      │  │  HTTPS :18446   │  │
-│  │  ADB :5555       │  │  WebRTC signal  │  │
+│  │  ADB :5555       │  │  fncast HTTP    │  │
 │  │  bridge network  │  │  non-root user  │  │
 │  │  privileged      │  │                 │  │
 │  └──────────────────┘  └─────────────────┘  │
@@ -854,14 +852,12 @@ Actual runtime identity of each component:
 | Process | Runs as |
 |---|---|
 | App itself (`cmd/main`, gateway and supervisors) | `docker-androidemu` (package user) |
-| `boot_guard` / `webrtc_watchdog` / `agent_autodeploy` | `docker-androidemu` |
-| Streaming agent (`cloudphone-agent`) | container `root` (required by `app_process` when starting the scrcpy server) |
+| `boot_guard` / `fncast_daemon` | `docker-androidemu` |
+| fncast screen service | `docker-androidemu` (host process, not privileged) |
 | Background dexopt scheduling | container `shell` (uid 2000) |
-| coturn / webrtc-signaling | container `appuser` |
-| Streaming entrypoint (PID1) | container `root` (must write `/etc/coturn`, create appuser, then drop privileges for the services) |
 | Android system services (init / netd / vold / installd / ueventd / storaged / zygote) | container `root` (required to run Android) |
 
-The last two rows are processes **inside the container namespace**, not on the host. Container root cannot touch the host: no writable host bind mounts, no extra capabilities (only `CAP_SYS_NICE` for the streaming container), and a custom seccomp filter blocks `insmod` / `kexec` / `reboot` / `swapon` and friends.
+The last row lists processes **inside the container namespace**, not on the host. Container root cannot touch the host: no writable host bind mounts, no extra capabilities, and a custom seccomp filter blocks kernel-module loading, kexec, system power control, swap and clock changes.
 
 **If you need "the user cannot obtain root"**: pick the "No root" level in the wizard. Every feature stays available, but the container ships without `su`, `adbd` never runs as root, `adb root` is refused by the system, and the ADB forward is pinned to `127.0.0.1`; `scripts/root_lockdown.sh` re-verifies this continuously (state in `var/root-lockdown.status`).
 
@@ -869,11 +865,10 @@ The last two rows are processes **inside the container namespace**, not on the h
 
 | App | `run-as` | Containers | In-container root processes |
 |---|---|---|---|
-| Scrcpy-over-WebRTC (cloudphone) 0.4.3, published | `package` | one `webrtc` container, not privileged | 1: `/bin/bash /custom-entrypoint.sh` (PID1); coturn and signaling run as `appuser` |
 | OpenCode 1.19.x, published | `package` | none (CLI + unix socket) | 0 |
-| This app | `package` | `android` (privileged, required by redroid) + `webrtc` (not privileged) | same single `webrtc` PID1; inside `android`, Android system services (init/netd/vold/installd/ueventd/storaged/zygote), unavoidable when running Android |
+| This app | `package` | `android` (privileged, required by redroid) | Android system services (init/netd/vold/installd/ueventd/storaged/zygote), unavoidable when running Android |
 
-The difference is product shape: the first two do not run an Android userspace, so they have no Android system processes. This app does, and `init`/`netd`/`vold` must start as root. The app itself and all of its helper processes (gateway, supervisors, streaming agent, dexopt scheduling) are non-root on the host.
+The difference is product shape: OpenCode does not run an Android userspace, so it has no Android system processes. This app does, and `init`/`netd`/`vold` must start as root. The app itself and all of its helper processes (gateway, supervisors, fncast, dexopt scheduling) are non-root on the host.
 
 ---
 
@@ -900,7 +895,7 @@ This app has passed fnOS official 7-point self-check (basic info, permission dec
 
 ### 1. Privileged Container
 
-- **Status**: Only `androidemu-android` (redroid Android main container) uses `privileged: true`, `androidemu-webrtc` (screen service) runs non-privileged
+- **Status**: Only `androidemu-android` (redroid Android main container) uses `privileged: true`; fncast runs as a host process under the package user with no privileges and there is no separate screen-service container
 - **Necessity**: redroid upstream (remote-android/redroid-doc) official deployment requires `--privileged`, Android depends on kernel binder communication, container needs to mount/access binder device and create device nodes
 - **Non-privileged alternative tested infeasible**: Non-privileged + device_cgroup_rule + mount binderfs + cap-add=ALL + seccomp=unconfined, container exits with ExitCode 0 silently, can't boot (redroid-doc issue #591 still open)
 - **Impact control**: Privilege only applies inside container (container root = Android system initialization needs), not equal to host root; app itself runs as `docker-androidemu` user, doesn't request host root
@@ -914,7 +909,7 @@ This app has passed fnOS official 7-point self-check (basic info, permission dec
 ### 3. Network Mode (3.9.9: fncast host service + Docker ports)
 
 - `androidemu-android` runs Android on a bridge network; fncast listens on the host at 18445 (HTTP) and 18446 (HTTPS), with no extra container
-- 3.9.9 removes the built-in TURN/coturn service and the 8443/3478/50000 ports; media prefers P2P and complex NAT scenarios use user-provided STUN/TURN
+- 3.9.9 removes the built-in TURN/coturn service and the legacy relay ports; media prefers P2P and complex NAT scenarios use user-provided STUN/TURN
 - **Impact**: only 18445/18446 (console and signaling) plus 5556 (ADB, localhost by default) are exposed; the container still does not use privileged; TLS is provided by fncast's self-signed certificate or a front reverse proxy
 
 ### 4. Docker Group Permission
@@ -927,8 +922,8 @@ This app has passed fnOS official 7-point self-check (basic info, permission dec
 
 | Port | Protocol | Purpose | Auth |
 |------|----------|---------|------|
-| 18445 | TCP | HTTP console + WebRTC signaling | Account login |
-| 18446 | TCP | HTTPS console + WebRTC signaling | Account login + self-signed cert |
+| 18445 | TCP | HTTP console + fncast control signaling | Account login |
+| 18446 | TCP | HTTPS console + fncast control signaling | Account login + self-signed cert |
 | 5556 | TCP | ADB debugging | Localhost only by default, manual open needed |
 
 - App doesn't do any automatic port mapping (no UPnP/hole punching), public exposure decided by user
@@ -937,9 +932,8 @@ This app has passed fnOS official 7-point self-check (basic info, permission dec
 ### 6. Paid Features Note
 
 - This app itself is completely free
-- 3.9.9 uses self-developed fncast, with no dependency on Cloud Phone or other third-party authorization; no device-count limit and no activation code
-- No paid features are included
-- Fees collected by upstream authorization service provider, unrelated to fnOS official
+- 3.9.9 uses self-developed fncast, with no dependency on any third-party casting authorization; no device-count limit and no activation code
+- No paid features are included and no upstream authorization fees apply
 
 ### 7. GMS (Google Mobile Services) Compliance Note
 
@@ -1073,7 +1067,7 @@ A: This is caused by the request header size limit of fnOS nginx gateway, **not 
 
 Access directly within LAN:
 ```
-http://<NAS_IP>:8443
+http://<NAS_IP>:18445
 ```
 
 Or access through your own reverse proxy (e.g. Lucky, Nginx Proxy Manager), bypassing the fnOS gateway.
@@ -1111,16 +1105,16 @@ A: This is the default prompt from fnOS nginx gateway when it can't reach the ba
 
 **Most common cause: Just installed/just started, backend service not ready yet**
 
-The Android container takes 1-2 minutes on first boot (pulling image, initializing, starting system services). During this time the Go gateway or the webrtc container is not ready yet, and fnOS gateway directly returns 502. **Wait 1-2 minutes then refresh the page.**
+The Android container takes 1-2 minutes on first boot (pulling image, initializing, starting system services). During this time the Go gateway or fncast is not ready yet, and fnOS gateway directly returns 502. **Wait 1-2 minutes then refresh the page.**
 
 **By version:**
 
 - **v3.6.8 and below**: Showing plain text "Bad Gateway" is normal. Older versions don't have a friendly status page, this is what you see when upstream is not ready. Refresh after the container finishes starting.
 - **v3.7.0 and above**: Normally shows a friendly status page (with container status table and refresh button) when upstream is not ready. If you still see plain text "Bad Gateway", it means the gateway process didn't start at all. Troubleshoot:
 
-Step 1: Check if port 8443 is listening
+Step 1: Check if port 18445 is listening
 ```bash
-ss -tln | grep 8443
+ss -tln | grep 18445
 ```
 
 Step 2: Check if the gateway process is running
@@ -1132,15 +1126,20 @@ Step 3: If port is not listening or process doesn't exist, click "Stop" then "St
 
 Step 4: You can also bypass fnOS gateway and access directly to confirm if it's a gateway-layer issue:
 ```
-http://<NAS_IP>:8443
+http://<NAS_IP>:18445
 ```
 
 ### Q: Shows "Unauthorized" or "0 devices online" after opening
 
-A: This is Scrcpy License authorization prompt. Newly installed devices currently have a 20-device 3-month free trial (this offer is valid until Nov 1, 2026; after expiration, the free quota will be reduced to 10 devices; other basic features remain unaffected). Wait for container to fully start (~1-2 minutes) then refresh page. If still unauthorized, check if container is running:
+A: 3.9.9 has no license or device-count limit, so "Unauthorized" no longer exists. If no device card appears:
+
 ```bash
 docker ps --filter name=androidemu
+sh /vol1/@appcenter/androidemu/scripts/fncast_daemon.sh status
+curl -s http://127.0.0.1:18445/health
 ```
+
+`health` returning `ok` means fncast is up; if the container is still booting, wait 1–2 minutes and refresh.
 
 ### Q: "Unable to update - script execution error with unknown reason" during upgrade
 
@@ -1156,23 +1155,14 @@ cat /var/apps/androidemu/var/uninstall_init.log
 
 ### Q: WebRTC casting connection failed
 
-A: Troubleshoot in this order:
-1. Confirm using in LAN (external network auto-downgrades to WebSocket casting)
-2. Confirm TURN server running: `docker exec androidemu-webrtc netstat -ulnp | grep 3478`
-3. Confirm PUBLIC_IP is LAN IP not 127.0.0.1: `docker exec androidemu-webrtc env | grep PUBLIC_IP`
-4. Confirm ICE_SERVERS contains correct LAN IP: `docker exec androidemu-webrtc env | grep ICE_SERVERS`
-5. Try clicking "Switch to WebSocket casting"
+A: 3.9.9 media goes through fncast and no longer depends on TURN/PUBLIC_IP. Check in order:
+1. Device card state: "Connected" or still "Connecting"
+2. Container boot: `docker exec androidemu-android getprop sys.boot_completed`
+3. fncast status: `sh /vol1/@appcenter/androidemu/scripts/fncast_daemon.sh status`
+4. Local health: `curl -s http://127.0.0.1:18445/health`, check the `video`/`audio` fields
+5. Logs: `tail -40 /vol1/@appdata/androidemu/fncast.log` and `avd.log`
 
-### Q: WebSocket (WS) casting shows connection failed
-
-A: When using WebSocket casting (LAN or external network), if "Connection failed" page appears, please wait patiently:
-- **Within 2 minutes**: System will automatically retry and connect, eventually showing Android container homepage, no action needed
-- **Still connection failed after 2 minutes**: Troubleshoot as follows:
-  1. Confirm Android container has fully started (first boot takes ~1-2 minutes), check container status in fnOS Docker
-  2. Refresh page and re-enter
-  3. LAN users can try directly accessing `http://<NAS_IP>:8443`
-  4. External network users can use MJPEG fallback screen from top-right prompt
-  5. If still unresolved, check container logs or contact us via feedback channels
+For external access, the fnOS reverse proxy passes only TCP, so WebRTC UDP media cannot traverse it; provide your own STUN/TURN and make the ports reachable, otherwise the panel keeps spinning.
 
 ### Q: Container restarts repeatedly
 
@@ -1194,11 +1184,10 @@ docker logs androidemu-android
 
 **3. ARM device extra check:** Confirm compose has `androidboot.redroid_gpu_mode=guest` (software rendering), ARM devices usually have no GPU passthrough.
 
-**4. webrtc container restarts repeatedly:** Search logs for `nice: setpriority(-10): Permission denied`. If present, confirm compose includes `cap_add: SYS_NICE`.
+**4. fncast repeatedly stops or the panel disconnects:** check `fncast.log` for `bind: address already in use` (an old instance still holds 18445; run `fncast_daemon.sh stop` then `start`) and for repeated EOF lines (the scrcpy channel dropped; restart the Android container if it persists).
 
-Check webrtc container logs:
 ```bash
-docker logs androidemu-webrtc --tail 50
+tail -50 /vol1/@appdata/androidemu/fncast.log
 ```
 
 ### Q: I selected GMS during installation, how to verify it's installed?
@@ -1410,7 +1399,7 @@ A: **v3.7.0+ users**: Open the app page. If the upstream service is temporarily 
 
 > Virtual GPUs (vmwgfx / virtio_gpu / qxl / cirrus / simpledrm, etc.) are detected at install time and software rendering is selected up front; the boot guard also falls back within 90 seconds if `surfaceflinger` keeps restarting. Stale fallback markers are validated against the current render mode.
 
-A: A normal Android 12 should use 300MB+ after boot. If the container is running but memory is only 100-200MB, Android has not finished booting (`boot_completed != 1`), so the agent cannot be deployed and the device never comes online. Troubleshoot:
+A: A normal Android 12 should use 300MB+ after boot. If the container is running but memory is only 100-200MB, Android has not finished booting (`boot_completed != 1`), so fncast cannot attach over scrcpy and the device never comes online. Troubleshoot:
 
 **1. Check boot status:**
 ```bash
@@ -1423,8 +1412,8 @@ docker exec androidemu-android getprop sys.boot_completed
 
 > ⚠️ **Do not troubleshoot with `docker logs`**: this app disables the serial console for performance (`androidboot.console=0`), so **`docker logs androidemu-android` is always empty** (verified: 0 bytes / 0 lines). `docker logs | grep error` returns nothing — that is expected, not a sign that "there are no logs". Real boot logs exist only in the container's logcat.
 > Since v3.8.9 a **boot guard** (`scripts/boot_guard.sh`) continuously watches the boot state, writes diagnostics (with real logcat evidence) to `/var/apps/androidemu/var/boot_diag.status`, and **automatically falls back to software rendering and recreates the container when there is clear GPU/DRM crash evidence** (one-shot), so manual intervention is usually unnecessary.
-> **Signaling-service rebuild policy**: when the guard sees the signaling port (8443 by default) not listening, it does not rebuild immediately. It waits until the port has stayed down for **90 seconds** and none of the "user stopped the app" or "Android container was just recreated (within 120s)" signals is present. The reason is that fnOS stops the signaling service first and the Android container afterwards, and the whole stop can take up to a minute — rebuilding inside that window makes the panel reachable again right after the user pressed Stop. The trade-off is that real failures take up to ~1.5 minutes to self-heal (normally the container's own restart policy recovers within seconds; the guard is only a fallback).
-> **Port and log ownership**: the signaling port is read from `/var/apps/androidemu/var/ports.conf`, so the Android-side checks follow a custom port as well; `docker/.env` and `var/*.log` are handed back to the application user at the end of install/upgrade, so background guards (running as that user) can keep reading and writing them.
+> **fncast service policy**: `fncast_daemon.sh` checks both the pid file and the process name, so a missing `fncast.pid` no longer produces a false "stopped" and `start` is idempotent. The old `boot_guard` 60-second relaunch that started a second casting process and interrupted scrcpy is removed.
+> **Port and log ownership**: ports are read from `/var/apps/androidemu/var/ports.conf`; `docker/.env` and `var/*.log` are handed back to the application user at the end of install/upgrade, so background guards (running as that user) can keep reading and writing them.
 
 ```bash
 cat /var/apps/androidemu/var/boot_diag.status         # diagnostics written by the guard
@@ -1464,41 +1453,16 @@ Step 4: Confirm Android boot completed
 docker exec androidemu-android getprop sys.boot_completed
 ```
 
-**4. Manual agent injection (when boot_completed=1 but device still offline, run in order):**
+**4. fncast not running / device card offline (run in order):**
 
-> Note: Replace `<NAS_IP>` with your NAS actual LAN IP; use `amd64` for x86 devices, `arm64` for ARM devices.
->
-> **Permission note**: If docker commands fail with `permission denied while trying to connect to the Docker daemon socket`, your user is not in the docker group. Prefix all docker commands with `sudo`, or add your user to the docker group (`sudo usermod -aG docker <username>`, then re-login).
-
-Step 1: Extract agent from scrcpy-over-webrtc image (first time only)
 ```bash
-docker run --rm -v /var/apps/androidemu/var/agent:/out --entrypoint /bin/sh docker.fnnas.com/buutuu/scrcpy-over-webrtc:latest -c "cp /app/agent_binaries/cloudphone-agent-amd64 /app/agent_binaries/libsys_core.so /out/ && chmod 755 /out/cloudphone-agent-amd64"
+sh /vol1/@appcenter/androidemu/scripts/fncast_daemon.sh status
+sh /vol1/@appcenter/androidemu/scripts/fncast_daemon.sh start
+curl -s http://127.0.0.1:18445/health
+tail -30 /vol1/@appdata/androidemu/fncast.log
 ```
 
-Step 2: Copy agent binary to Android container
-```bash
-docker cp /var/apps/androidemu/var/agent/cloudphone-agent-amd64 androidemu-android:/data/local/tmp/cloudphone-agent
-```
-
-Step 3: Copy dependency library to Android container
-```bash
-docker cp /var/apps/androidemu/var/agent/libsys_core.so androidemu-android:/data/local/tmp/libsys_core.so
-```
-
-Step 4: Inject and start agent (since v3.8.9 signaling is plaintext inside the container; use `host.docker.internal` to point at the bridge gateway — **do NOT use the host LAN IP**; or simply use the bundled `scripts/agent_helper.sh deploy <dir>`)
-```bash
-docker exec -u 0 androidemu-android sh -c "chmod 755 /data/local/tmp/cloudphone-agent && export CP_AGENT_JAR=/data/local/tmp/libsys_core.so && nohup /data/local/tmp/cloudphone-agent -signaling ws://host.docker.internal:8443 -id androidemu -ice-servers 'turn:cloudphone_user:cloudphone_secure_password@host.docker.internal:3478?transport=udp' -jar /data/local/tmp/libsys_core.so > /data/local/tmp/agent.log 2>&1 &"
-```
-
-Step 5: Wait 3 seconds
-```bash
-sleep 3
-```
-
-Step 6: Confirm agent is running (returns PID means success)
-```bash
-docker exec androidemu-android pidof cloudphone-agent
-```
+3.9.9 no longer requires any third-party agent: fncast connects to the container over scrcpy directly, and `health` returning `ok` means it is working. If `status` says stopped while the process actually exists, 3.9.9 rewrites the pid by process name and does not start a duplicate.
 
 ### Q: Android container starts very slowly (over 5 minutes), memory fluctuates a lot, system unstable
 
@@ -1513,147 +1477,51 @@ If the problem persists, please check:
 
 ### Q: WebRTC connection fails, black screen, or endless loading
 
-A: The most common cause is `PUBLIC_IP` being reset to `127.0.0.1` (after container recreation, the compose default takes effect), so the TURN relay address handed to clients is `127.0.0.1`, which clients cannot reach.
+A: 3.9.9 media is handled by fncast and no longer depends on TURN/PUBLIC_IP. Check in order:
 
-**Diagnostic commands (run one by one to check results):**
+1. Device card state: "Connected" or still "Connecting"
+2. Container boot: `docker exec androidemu-android getprop sys.boot_completed`
+3. fncast status: `sh /vol1/@appcenter/androidemu/scripts/fncast_daemon.sh status`
+4. Local health: `curl -s http://127.0.0.1:18445/health`, check the `video`/`audio` fields
+5. Logs: `tail -40 /vol1/@appdata/androidemu/fncast.log` and `avd.log`
 
-Check PUBLIC_IP configuration:
-```bash
-docker inspect androidemu-webrtc --format '{{range .Config.Env}}{{println .}}{{end}}' | grep PUBLIC_IP
-```
-
-Check if agent is running:
-```bash
-docker exec androidemu-android pidof cloudphone-agent || echo "agent not running"
-```
-
-Check agent log (last 20 lines):
-```bash
-docker exec androidemu-android tail -20 /data/local/tmp/agent.log 2>/dev/null
-```
-
-Check errors in webrtc container log:
-```bash
-docker logs androidemu-webrtc --tail 40 2>&1 | grep -iE 'relay addr|allocation|error|fail|Unauthorized' | tail -15
-```
-
-**Fix (when PUBLIC_IP=127.0.0.1, run in order, replace `<NAS_IP>` with your NAS LAN IP):**
-
-Step 1: Enter docker config directory
-```bash
-cd /var/apps/androidemu/target/docker
-```
-
-Step 2: Replace PUBLIC_IP (replace `<NAS_IP>` with your NAS LAN IP)
-```bash
-sed -i 's/PUBLIC_IP=127\.0\.0\.1/PUBLIC_IP=<NAS_IP>/g' docker-compose.yaml
-```
-
-Step 3: Recreate webrtc container
-```bash
-docker compose -p androidemu up -d --force-recreate webrtc
-```
-
-Step 4: Wait 10 seconds
-```bash
-sleep 10
-```
-
-Step 5: Confirm PUBLIC_IP updated
-```bash
-docker inspect androidemu-webrtc --format '{{range .Config.Env}}{{println .}}{{end}}' | grep PUBLIC_IP
-```
-
-After confirming `PUBLIC_IP` is your LAN IP, reopen the cloud phone page to connect.
+For external access, the fnOS reverse proxy passes only TCP, so WebRTC UDP media cannot traverse it; provide your own STUN/TURN and make the ports reachable, otherwise the panel keeps spinning.
 
 ### Q: No sound / Low volume
 
-A: **OPUS audio encoder is fully fixed in v3.8.9 (Codec2)**, enabled by default. If still no sound, please check the following points:
+A: 3.9.9 returns **Android system playback audio** (`audio_source=output`, Opus), not the microphone. Check in order:
 
-1. **Manually enable audio in connection settings**:
-   - Desktop (fnOS Web interface): Check the "Audio" option in CloudPhone connection settings
-   - Mobile (CloudPhone APP): Audio stream is pass-through, no additional setup needed; ensure APP version supports audio
-2. **Volume is linked with host system volume**:
-   - Final volume = in-container volume × host system volume
-   - Example: container set to 100%, but host system volume only at 50%, actual output is 50%
-   - Please check both in-container media volume and host system volume
-3. **When using third-party control/connection software**:
-   - If using software other than CloudPhone (such as scrcpy, QtScrcpy, ADB remote control, etc.), be sure to **disable audio** in that software's settings, or configure audio correctly according to the software's instructions
-   - Third-party software may not be compatible with CloudPhone's Opus audio stream protocol; forcing audio on may cause connection failure or no sound
-   - CloudPhone APP and fnOS Web interface have built-in audio support; official clients are recommended
+1. The audio switch is enabled in connection settings
+2. Both in-container media volume and browser/system volume (final volume is their product)
+3. The Opus encoder inside the container: `python3 /vol1/@appcenter/androidemu/server/audio_fix.py status` (a watchdog checks every 30 seconds and re-applies Codec2)
+4. `audio_fix.log` / `fncast.log` for `opus` initialization failures
 
-> Technical note: v3.8.9 fixes the OPUS audio encoder by enabling the Codec2 software codec (setprop debug.stagefright.ccodec=1, c2software=1, restart media service) so the c2.android.opus.encoder already shipped in the container's swcodec config is properly registered; the audio_fix.py watchdog re-applies it every 30 seconds. The older "inject OMX.google.opus.encoder / media_codecs_google_audio.xml" approach is deprecated.
+Technical note: 3.9.9 enables the Codec2 software codec via `debug.stagefright.ccodec=1`, so redroid's built-in `c2.android.opus.encoder` registers correctly; audio and video share the fncast WebRTC channel.
 
 ### Q: External network screen laggy
 
-A: External network via fnOS reverse proxy auto-uses WebSocket casting, framerate limited by upstream bandwidth. If you have public IP, recommend directly mapping port 8443 for WebRTC casting.
+A: The fnOS reverse proxy passes only TCP, so WebRTC media (UDP) cannot traverse it; external quality and latency depend on your own TURN. 3.9.9 has no WebSocket/MJPEG fallback and ships no TURN; configure a reachable STUN/TURN before using it externally, otherwise the panel keeps spinning.
 
-### Q: Clicking "Terminal" pops up print dialog
+### Q: How to delete files uploaded via the file center / install an APK manually?
 
-A: This is Scrcpy frontend shortcut conflict bug. Fixed via RUNTIME_SHIM blocking `window.print()` and Ctrl+P shortcut, clicking terminal no longer triggers printing.
+A: 3.9.9 no longer uses a third-party casting container's download directory; uploads land in the Android container at `/data/local/tmp` and can be managed directly:
 
-### Q: Audit log loading failed
-
-A: Audit log function depends on Scrcpy backend `/api/audit` endpoint, some versions may not support. This is upstream image feature, doesn't affect core casting function.
-
-### Q: How to delete uploaded APK files in scrcpy-over-webrtc? "Remove" button doesn't work
-
-A: The "Remove" button only removes the file from the current install task — it does **not** delete the file from the cloud file center. Files are stored in the webrtc container at `/app/data/downloads/`. Delete them from the container:
-
-Step 1: List uploaded files
 ```bash
-docker exec androidemu-webrtc ls -la /app/data/downloads/
+# List uploaded APKs
+docker exec androidemu-android ls -la /data/local/tmp/*.apk
+# Delete one file
+docker exec androidemu-android rm -f /data/local/tmp/your-app.apk
+# Install manually
+docker exec androidemu-android pm install -r /data/local/tmp/your-app.apk
 ```
 
-Step 2: Delete all APKs (or specify a filename to delete one)
-```bash
-sudo docker exec androidemu-webrtc sh -c 'rm -rf /app/data/downloads/*'
-```
-
-Step 3: Clear file metadata (otherwise the dropdown still shows filenames)
-```bash
-docker exec androidemu-webrtc sh -c 'echo "{}" > /app/data/files_meta.json'
-```
-
-Refresh the page after deletion, and the "Select existing file from cloud" dropdown will be empty.
-
-### Q: APK upload via scrcpy-over-webrtc fails to install, how to install manually?
-
-A: Uploaded APKs are stored in the webrtc container at `/app/data/downloads/`. If the UI install fails, you can install manually via command line:
-
-**Step 1: List uploaded APK files**
-```bash
-sudo docker exec androidemu-webrtc ls -la /app/data/downloads/
-```
-
-**Step 2: Copy APK to host temp directory**
-```bash
-sudo docker cp androidemu-webrtc:/app/data/downloads/your-app.apk /tmp/
-```
-
-**Step 3: Copy to Android container**
-```bash
-sudo docker cp /tmp/your-app.apk androidemu-android:/data/local/tmp/
-```
-
-**Step 4: Install inside Android container**
-```bash
-sudo docker exec androidemu-android pm install /data/local/tmp/your-app.apk
-```
-
-**Step 5 (optional): Clean up temp files**
-```bash
-sudo docker exec androidemu-android rm /data/local/tmp/your-app.apk
-sudo rm /tmp/your-app.apk
-```
-
-> The above commands have been verified on both x86 and ARM platforms. Replace `your-app.apk` with the actual filename.
+If installation fails, read the `pm install` error: `INSTALL_FAILED_INVALID_APK` usually means a corrupt package, `INSTALL_FAILED_ABI_MISMATCH` needs a 64-bit build, and `INSTALL_FAILED_INSUFFICIENT_STORAGE` means the container is out of space.
 
 ### Q: How to uninstall
 
 A: Click "Uninstall" in fnOS App Center. Container data (Android /data partition) kept in Docker volume, to completely remove:
 ```bash
-docker volume rm androidemu_data androidemu-webrtc-data
+docker volume rm androidemu_data
 ```
 
 ### Q: Can't reinstall after cancelling installation/update midway
@@ -1666,7 +1534,7 @@ rm -rf /tmp/androidemu_*
 
 Step 2: Remove leftover containers
 ```bash
-docker rm -f androidemu-android androidemu-webrtc 2>/dev/null
+docker rm -f androidemu-android 2>/dev/null
 ```
 
 ### Technical Notes & Development Pitfalls
@@ -1676,7 +1544,6 @@ Key technical conclusions verified during development, for secondary development
 - **com.android.location.fused absolutely cannot be disabled**: It's a dependency of LocationManagerService, disabling causes system_server crash, Android won't boot
 - **androidboot.use_memfd=1 unsafe on redroid 12**: Causes LocationManagerService crash, init kills zygote, memory drops from 600-700MB to 400MB, container can't start
 - **Detect dependency apps by device node not directory name**: App Center display name and actual directory name may differ, detecting `/dev/binder` more reliable than `/var/apps/binder_linux_driver`
-- **WebSocket proxy must cover all ws/wss URLs**: Can't only cover specific paths, otherwise other paths will directly connect to port 8443 causing CORS failure when accessed via gateway
 - **BusyBox su resets environment variables**: Non-root transformation can't use su -c internal export to pass env vars, should set directly in docker-compose environment
 - **Disable Bluetooth with pm disable not svc disable**: svc disable gets auto-restarted by system, pm disable can completely disable
 - **fnOS Docker no host hairpin capability**: Bridge containers can't access host LAN IP, ADB port needs socat forwarding
@@ -1684,37 +1551,22 @@ Key technical conclusions verified during development, for secondary development
 - **Upgrade scripts must be robust**: fnOS upgrade process first executes old version uninstall_init, any command failure or stdout output causes "script execution error with unknown reason", must set +e + output redirect + all commands || true
 - **CRLF line endings cause Linux script errors**: All shell/Python scripts must use LF line endings, otherwise `$'\r': command not found`
 - **App process downgrade needs attention to IPC**: After gateway.py downgrade, `is_mine(pid)` can only check current user processes, audio watchdog must also downgrade to same user, otherwise gets repeatedly started
-- **webrtc container cannot cap_drop ALL**: coturn/node processes need basic capabilities; `cap_drop: ALL` causes the container to repeatedly crash and restart, memory drops to 0B, UI shows 502; only `cap_add: SYS_NICE` is needed
+- **fncast runs as a host process, not a container**: it needs no extra capabilities and no bridge/TURN port mapping; it connects to `androidemu-android` over ADB and scrcpy, so there is no separate screen container to recreate or debug.
 - **redroid container cannot force selinux=enforcing**: Docker containers share the host kernel, and SELinux policies inside the container are incomplete; forcing enforcing blocks system services, causing container crashes and memory dropping to 0B; keeping default Disabled is the standard upstream redroid configuration
-- **redroid container cannot use ro.secure=1/adb.secure=1**: affects scrcpy-over-webrtc's ADB connection to the Android container, causing device to stay offline; keeping default ro.secure=0 is the standard redroid container configuration
-- **The webrtc container must not use host network mode**: v3.8.8 switched to `host` because fnOS blocks "bridge container → host LAN IP", but testing showed that in host mode the agent inside the redroid container can only reach signaling/TURN via the bridge gateway, so the ICE negotiation path fails (WebRTC handshake failure, device never comes online); v3.8.9 switched back to bridge, publishing 8443/3478/TURN relay range (fixed 50000-50100) on the host, with the agent connecting directly to the compose service name `webrtc`
-- **The TURN relay range is deliberately kept at 50000-50100 (even though it sits inside the OS ephemeral range)**: during v3.8.9 development the range was moved to 25000-25099 with "auto-avoidance", because the Linux ephemeral range defaults to 32768-60999 and a single occupied port (measured: `pxy` holding 50054/UDP on an ARM NAS) makes Docker's per-port binding fail — the **whole webrtc container stays in `Created` and never starts**, so the app looks installed but devices never come online. **That change was reverted**: rewriting the port mapping breaks port-forwarding rules existing users already configured, which costs far more than it saves. Final decision: **keep 50000-50100, no auto-avoidance**, and document the risk honestly. If you do hit a conflict, change it with `scripts/set_ports.sh` and update your router; compose `ports` and the in-container `COTURN_MIN_PORT`/`COTURN_MAX_PORT` must change together (coturn does no port translation)
+- **redroid container cannot use ro.secure=1/adb.secure=1**: it blocks fncast's ADB connection and scrcpy channel, so the device card stays offline; keeping default ro.secure=0 is the standard redroid container configuration
 - **A top-level `scripts/` directory in the FPK is never deployed by fnOS**: on the test machine, 30+ installed apps all have the layout `cmd/ config/ etc→ home→ ICON* LICENSE manifest meta→ target→ tmp→ var→ wizard/` — there is no `scripts/`. The Go supervisor/unified daemon we had shipped under the FPK top-level `scripts/` had therefore **never been installed anywhere** (cmd/main logged "script not found" on every start); v3.8.9 removed those binaries from the package and cleaned up the dead start-up calls. Executables must live under `app/` so they land in `${TRIM_APPDEST}/` via `app.tgz`
 - **OPUS encoder is enabled via Codec2**: the redroid image already has the opus library (/system/lib64/libcodec2_soft_opusenc.so) and the swcodec c2.android.opus.encoder entry, but the Codec2 software codec is disabled by default; v3.8.9 enables it via setprop debug.stagefright.ccodec=1 + c2software=1 and a media service restart (no OMX alias injection needed; the old media_codecs_google_audio.xml approach is deprecated)
 - **`cap_drop` is ignored under privileged; seccomp still applies**: with `privileged: true` plus `cap_drop`, CapEff inside the container remains the full `0x1ffffffffff` (Docker records the CapDrop entry but does not apply it), so capabilities cannot be used to narrow a privileged container; however `security_opt: seccomp=<profile>` **is** applied under privileged (`Seccomp: 2` inside the container), which is what v3.8.9 uses to deny module loading / kexec / reboot / swap / clock changes
-- **no-new-privileges is NOT enabled in this app**: testing showed it breaks in-container process permissions (audio/video encoding, signaling) for both redroid and webrtc, so it has been removed from both containers; escalation protection is instead provided by binding ADB to 127.0.0.1 only, disabling the userdebug `su`, running the webrtc container without extra privileges, and attaching a custom seccomp filter to the redroid container (v3.8.9)
-- **The casting entrypoint is a full fork — track upstream drift**: this app replaces the upstream `/app/entrypoint.sh` with `entrypoint_custom.sh` (to fix coturn listening only on the bridge, add de-privileging and JS injection). The cost: new upstream entrypoint contracts are not picked up automatically — upstream has since added `CLOUDPHONE_DEVICE_SECRET` (device registration secret); v3.8.9 added the passthrough plus `-device-secret` on the agent side. **Diff the upstream entrypoint after every image update**: `docker run --rm --entrypoint cat <img> /app/entrypoint.sh`
-- **The keystore fix must tolerate a missing file**: `/data/misc/keystore/persistent.sqlite` is the keystore2 (Android 11+) database; treating "owner mismatch = corrupt" would flag Android 9/10 (which have no such file) as corrupt → delete DB + restart the container every 60s → infinite restart loop. Since v3.8.9 it is treated as "not applicable" when the file is absent
-- **The gateway asset rewrite regex must tolerate subdirectories**: if upstream moves frontend assets from `/assets/<name>.js` to `/assets/js/chunk-*.js`, a flat-only regex silently drops the `?v=` cache-buster (stale chunks get cached); since v3.8.9 the character class includes `/`, a strict superset
+- **no-new-privileges is NOT enabled in this app**: testing showed it breaks in-container process permissions (audio/video encoding) for redroid, so it is not used; escalation protection is instead provided by binding ADB to 127.0.0.1 only, disabling the userdebug `su`, running fncast as the unprivileged package user, and attaching a custom seccomp filter to the redroid container.
+- **The keystore fix must tolerate a missing file**: `/data/misc/keystore/persistent.sqlite` is the keystore2 (Android 11+) database; treating "owner mismatch = corrupt" would flag Android 9/10 (which have no such file) as corrupt → delete DB + restart the container every 60s → infinite loop. Since v3.8.9 it is treated as "not applicable" when the file is absent
 
 ---
 
-### Q: What is the TLS policy for direct port 8443 access? How do I switch back to plaintext?
+### Q: What is the TLS policy for port 18446? How do I use plaintext?
 
-A: **Since 3.9.1, direct 8443 access defaults to HTTPS on both LAN and WAN** (`USE_TLS=true` — encryption first in every environment).
+A: 3.9.9 exposes **18445 plain HTTP for the local gateway** and **18446 HTTPS as the direct/TLS entry**. 18446 uses a self-signed certificate by default, so the first browser visit shows an untrusted-certificate warning; the fnOS unified gateway already terminates TLS, so access through App Center does not need 18446 at all.
 
-Background: the signaling binary supports TLS, and the early plaintext default was a deliberate trade-off — the certificate is self-signed (`/app/certs/create_certs.sh` signs with `openssl x509 -req -signkey`, CN hardcoded to `localhost`), so `https://<NAS_IP>:8443` triggers an "untrusted certificate" warning, and when entering via the app center the fnOS unified gateway already terminates TLS. Since 3.9.1 the agent speaks wss and trusts the self-signed certificate automatically (devices no longer drop offline over certificates), so per user request HTTPS is now the default everywhere. Only the first browser visit needs a manual confirmation.
-
-TLS per network mode plus the dedicated toggle (`scripts/net_mode.sh`):
-
-| Mode / command | `USE_TLS` | Use case |
-|------|-----------|----------|
-| `lan` / `lanhttp` | `true` | Direct LAN access (HTTPS by default); can be overridden to `false` by `https off` |
-| `wan` | `true` | Public/domain access (HTTPS by default); can be overridden to `false` by `https off` |
-| `proxy` | `false` | Tunnel / reverse proxy (TLS terminated upstream; toggle has no effect) |
-| `https on` / `https off` | dedicated toggle | Switches TLS on 8443 without changing the mode; persisted in `var/tls.conf` and survives upgrades/port changes |
-
-**Switch back to plaintext**: run `bash scripts/net_mode.sh https off` (proxy mode is always plaintext, TLS terminated upstream). **For warning-free HTTPS**, replace `/app/certs/server.crt|key` with a **real CA-signed certificate matching your domain** (e.g. Let's Encrypt). After a toggle the webrtc container is recreated, the gateway restarts automatically and the agent follows ws/wss; settings persist in `var/tls.conf`.
+To use a trusted certificate, replace the certificate/key used by 18446 with a real CA-signed pair matching your domain and restart the fncast service. Settings live in `var/tls.conf` and survive upgrades. There is no legacy `USE_TLS` switch or separate TLS listener anymore.
 
 ## Known Limitations
 
@@ -1722,11 +1574,11 @@ TLS per network mode plus the dedicated toggle (`scripts/net_mode.sh`):
 
 1. **Audio**: v3.8.9 has fully fixed the OPUS audio encoder (via Codec2), enabled by default; 3.9.2 fixed an audio-repair watchdog lock-contention issue (audio now self-heals after container restarts). Note: output volume matches host system volume (if container is at 100% but host is at 50%, output is 50%)
 7. **Video hardware codec**: hardware encoding and decoding both shipped with 3.9.9 and are enabled by default, gated on what `vainfo` actually reports. Each falls back to software independently when the driver, frame size, or host `/dev/dri/renderD*` access is unavailable. Size limits are tiered by driver rather than hard-coded per vendor. Decoding can be disabled with `hwenc_ctl.sh decode off`.
-2. **External network access**: fnOS reverse proxy only passes TCP, WebRTC media stream (UDP) can't pass, auto-downgrades to WebSocket casting
-3. **fnOS APP**: Some versions WebView has limited WebSocket proxy support, recommend mobile browser
+2. **External network access**: fnOS reverse proxy only passes TCP, so WebRTC media (UDP) cannot traverse it; provide your own STUN/TURN, with no WebSocket fallback
+3. **fnOS APP**: Some versions have limited WebRTC support in their WebView, so a mobile browser is recommended
 4. **ARM app compatibility**: ARM64 apps with anti-emulator detection or complex JIT may crash (translation layer capability boundary)
 5. **redroid privileged mode**: Android main container needs privileged (redroid upstream official requirement, non-privileged tested can't boot), but only applies inside container, app itself doesn't request host root
-6. **Scrcpy device count authorization**: Free version has device count limit, paid only increases device count, doesn't affect functionality
+6. **Casting authorization**: 3.9.9 uses self-developed fncast with no third-party license, device-count limit, or activation code
 
 ---
 
@@ -1735,9 +1587,9 @@ TLS per network mode plus the dedicated toggle (`scripts/net_mode.sh`):
 1. **Publisher email**: andforlin@foxmail.com
 2. **Suggestion & issue feedback survey**: https://wj.qq.com/s2/28029808/2aab/
 3. **Communication, feedback & beta testing QQ group**: https://qm.qq.com/q/DF7nsBatFu
-4. **Special feedback links for redroid container and Scrcpy container authors**: See "Acknowledgements & Links" section
+4. **Source and build issues**: https://github.com/lin1740/fnos-android-emulator/issues
 
-> Feedback links and channels except #4 will be replied to, because #4 is special feedback channel for container issues and suggestions, unrelated to the app itself; if not satisfied with feedback results or want to contribute to the app, you can modify using source code, package according to fnOS official tutorial, then upload via first three feedback links and channels. Publisher will audit uploaded code and invite you to become a contributor; also thanks to those who provide feedback, suggestions or substantial help for the app. For details, see the official website: https://www.lin1740.de5.net/
+> The first three channels are answered; GitHub Issues is for code, build and compatibility problems. If you are not satisfied with the result or want to contribute, modify the repository source, package it with the fnOS official guide, and submit through the first three channels. The publisher will audit the code and invite you to become a contributor. For details, see the official website: https://www.lin1740.de5.net/
 
 ---
 
@@ -1848,65 +1700,55 @@ This application pulls the following public images via Docker at runtime, withou
   - libndk_translation (Google official NDK translation layer): Google proprietary component, built into redroid image, license terms see Google related agreements
   - libhoudini (Intel translation layer, auto-downloaded in v3.8.1+): Intel proprietary component, downloaded from public sources, license terms see Intel related agreements
 
-#### 2. scrcpy-over-webrtc (Cloud Phone Screen Service)
-- Project: https://github.com/hqw700/ScrcpyOverWebRTC
-- Author: hqw700 (buutuu)
-- License Status:
-  - Frontend source code (web-app): [MIT License](https://opensource.org/licenses/MIT)
-  - Official binary core components (server, Agent deployment package, APK runtime): For personal learning, technical research, and non-commercial testing only
+#### 2. fncast (Self-developed Screen Service)
+- Project: bundled in this repository and the FPK package
+- Author: 键盘敲粥香 (lin1740)
+- License: [MIT License](https://opensource.org/licenses/MIT)
 - Major direct dependencies:
   - scrcpy (Author: Genymobile): [Apache 2.0](https://github.com/Genymobile/scrcpy/blob/master/LICENSE), Project: https://github.com/Genymobile/scrcpy
-  - ya-webadb / Tango (Author: yume-chan): [MIT](https://github.com/yume-chan/ya-webadb/blob/master/LICENSE), Project: https://github.com/yume-chan/ya-webadb
   - Pion WebRTC (Author: pion organization): [MIT](https://github.com/pion/webrtc/blob/master/LICENSE), Project: https://github.com/pion/webrtc
-  - xterm.js (Author: xtermjs organization): [MIT](https://github.com/xtermjs/xterm.js/blob/master/LICENSE), Project: https://github.com/xtermjs/xterm.js
-  - coturn TURN Server (Author: coturn project): [BSD 3-Clause](https://github.com/coturn/coturn/blob/master/LICENSE), Project: https://github.com/coturn/coturn
-- Major transitive dependencies (only important components listed, complete list subject to each project's official statements):
+- Major transitive dependencies:
   - Go language runtime and standard library: BSD, Project: https://go.dev/
-  - Frontend frameworks and utility libraries (React/Vue, etc.): MIT, see frontend package.json for details
   - WebRTC related Go libraries (pion series): MIT, Project: https://github.com/pion
-  - Logging, config, WebSocket and other Go third-party libraries: MIT / Apache 2.0, see go.mod for details
+  - Logging, config and other Go third-party libraries: MIT / Apache 2.0, see go.mod for details
 
 #### 3. This Project's Packaging Scripts and Configs
 - Project: https://github.com/lin1740/fnos-android-emulator
 - Author: 键盘敲粥香 (lin1740)
 - License: [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0)
   > Brief: The Apache License 2.0 allows anyone to freely use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of this software, provided that copyright notices, license copies, and NOTICE files (if any) are retained, and modifications to original files are stated. The software is provided "AS IS" without any express or implied warranty. This license includes explicit patent grant terms.
-- Includes: docker-compose configs, install/upgrade scripts, the Go gateway (gateway_amd64/arm64), status page, performance optimization scripts, relay-port precheck (turn_ports), locale/timezone fix (fix_locale), GPU render-mode switch (switch_render), etc. (all self-developed by this project, adapted for fnOS platform)
+- Includes: docker-compose configs, install/upgrade scripts, the Go gateway (gateway_amd64/arm64), the fncast screen service, status page, performance optimization scripts, locale/timezone fix (fix_locale), GPU render-mode switch (switch_render), etc. (all self-developed by this project, adapted for fnOS platform)
 - Project source code link: See the "Publisher" blue link on the app detail page in fnOS App Center, or the project link in the app description
-- Note: This application does not develop its own UI; the screen management page relies on scrcpy-over-webrtc's native UI, which is not within this project's modification scope
-
-> **License Notice**: scrcpy-over-webrtc official binary core components are for personal learning, technical research, and non-commercial testing only; please confirm authorization with the author before commercial use; libndk_translation and libhoudini are vendor proprietary components, only used with upstream images or auto-downloaded at runtime, not redistributed.
+- Note: the screen management page is part of this project; no upstream UI is reused.
 
 ### Disclaimer
 
 1. This project is an unofficial third-party application, provided "AS IS", use at your own risk.
 2. This project is for learning and research purposes only, and must not be used for any illegal purpose.
 3. The publisher is not responsible for any data loss, system failure, or service interruption caused by using this application.
-4. Third-party components integrated in the application (redroid, scrcpy-over-webrtc, etc.) are maintained by their respective authors, and their functionality, stability, and compliance are not controlled by this project.
+4. Third-party components integrated in the application (redroid, scrcpy, Pion, etc.) are maintained by their respective authors, and their functionality, stability, and compliance are not controlled by this project.
 5. Users should back up important data themselves; this application does not guarantee the security and integrity of data in the container.
-6. This application itself does not actively collect your personal privacy data; all runtime data is stored on your local device. However, please note that when using third-party authorized services such as scrcpy-over-webrtc, necessary data such as your device identifier and network requests will be sent to upstream official servers for authorization verification and signaling connections. Please refer to the upstream service's privacy policy for details.
+6. This application itself does not actively collect your personal privacy data; all runtime data is stored on your local device. Casting is handled by the self-developed fncast service and does not contact any third-party casting authorization or signaling server.
 7. **Regarding GMS (Google Mobile Services)**: GMS (including Google Play Services, Google Play Store, Google Services Framework, etc.) is proprietary software of Google LLC, protected by copyright law and relevant international treaties. The application package itself **does not contain any GMS binaries**; only after the user actively selects "Install GMS" does the script extract files from a separate GMS file carrier image at runtime and install them into the Android container. By selecting to install GMS, you acknowledge and understand that: (1) Use of GMS is subject to Google's Terms of Service and Privacy Policy; (2) This project has not obtained official authorization or MADA certification from Google, and the distribution and use of GMS may carry legal risks, limited to personal learning and research purposes only; (3) After installation, GMS may have compatibility issues with some applications or system components, and this project is not responsible for any functional abnormalities, data loss, or system instability resulting therefrom; (4) If you intend to use it for commercial purposes or large-scale distribution, you must obtain formal authorization from Google yourself, otherwise you may face legal risks. Commercial users are recommended to consider open-source compliant alternatives such as microG.
 
 ### Open Source Obligations
 
 1. **GPL-2.0 Component Obligations**: redroid-modules (kernel modules) and in-container Linux kernel related code follow the GPL-2.0 license. This application only pulls the redroid image from public repositories at runtime, without modifying or redistributing its source code or binaries. Legally, this constitutes "mere aggregation" and does not constitute a derivative work. However, if users modify, recompile, or redistribute the above GPL-2.0 components, they must strictly comply with GPL-2.0 open source obligations (including publishing modified source code, retaining copyright notices, etc.).
 2. **Apache 2.0 Component Obligations**: Components following the Apache 2.0 license such as AOSP and scrcpy must retain copyright notices, license copies, and NOTICE files when redistributed.
-3. **MIT / BSD Component Obligations**: Components following MIT or BSD licenses such as ya-webadb, Pion WebRTC, xterm.js, coturn, and Go standard library must retain copyright notices, license statements, and disclaimers when redistributed. MIT/BSD licenses are relatively permissive, allowing modification, redistribution, and commercial use, but original copyright and license statements must be retained.
+3. **MIT / BSD Component Obligations**: Components following MIT or BSD licenses such as Pion WebRTC and the Go standard library must retain copyright notices, license statements, and disclaimers when redistributed. MIT/BSD licenses are relatively permissive, allowing modification, redistribution, and commercial use, but original copyright and license statements must be retained.
 4. **Proprietary Components**: libndk_translation (Google) and libhoudini (Intel) are vendor proprietary components; this application does not redistribute them, only uses them with upstream images or auto-downloads at runtime; users should comply with the corresponding vendor's terms of use.
-5. **scrcpy-over-webrtc Components**: Frontend source code is under MIT license, freely modifiable; official binary core components are for personal learning, technical research, and non-commercial testing only.
-⚠️ **Commercial Use Warning**: If you plan to use this software in any commercial environment (including but not limited to internal corporate commercial use, providing commercial cloud phone services to external parties, etc.), you must contact upstream author hqw700 in advance to obtain commercial authorization, or replace the core components with open-source alternatives that permit commercial use.
-   > **Commercial Use Definition**: Any use involving financial gain or organizational/business purposes constitutes commercial use, including but not limited to: paid sales/subscriptions, fee-based external services, internal business use by enterprises, pre-installation on hardware for sale, advertising/data monetization, as part of custom development deliverables, etc. Personal learning/research and non-commercial home use are generally not considered commercial use. Commercial use of GMS additionally requires formal authorization from Google (e.g., MADA).
+5. **fncast Components**: fncast is self-developed by this project and released under the MIT license; it can be modified, redistributed, and used commercially with the copyright and license notice retained, and contains no non-commercial binary core.
 6. **This Project's Code**: Packaging scripts and configs are released under the Apache License 2.0, freely usable, modifiable, and distributable, with copyright notices, license copies, and NOTICE files (if any) retained, and modifications to original files stated.
 
 ### Additional Notes
 
-1. **Trademarks and Logos**: The names, trademarks, and logos of redroid, scrcpy-over-webrtc, scrcpy, WebRTC, and other projects belong to their respective authors or organizations. This project uses these names only for technical integration descriptions, does not claim any trademark rights, and does not imply any official partnership or endorsement with these projects.
+1. **Trademarks and Logos**: The names, trademarks, and logos of redroid, scrcpy, WebRTC, Pion, and other projects belong to their respective authors or organizations. This project uses these names only for technical integration descriptions, does not claim any trademark rights, and does not imply any official partnership or endorsement with these projects.
 2. **Project Endorsement**: The integration and use of upstream open source components in this project only represents technical compatibility adaptation, and does not represent the upstream authors' recognition, recommendation, or endorsement of this project; the quality, security, and maintenance of each upstream component are the responsibility of its original authors.
 3. **Upstream Changes**: Upstream open source projects may adjust features, interfaces, or license terms with version iterations. This project will try to follow up and adapt, but is not responsible for compatibility issues or license status changes caused by upstream changes; in case of major changes, please refer to the official announcements of each upstream project.
 4. **Component Integrity**: This application pulls upstream official images from public container repositories at runtime, and does not modify or repackage the code inside the images; if users replace or modify upstream images on their own, any functional anomalies or compliance issues resulting therefrom are the user's responsibility.
 5. **Patent Licensing**: The Apache 2.0 license includes patent grant clauses from contributors, while MIT and BSD licenses do not involve explicit patent grants; users should assess patent risks on their own when using, modifying, or redistributing related components.
 6. **Export Control**: Some codec and encryption technologies involved in this project may be subject to export control regulations of certain countries or regions; users should ensure compliance with relevant local laws and regulations when using or redistributing across borders.
-7. **Omission & Errata Notice**: Due to the complex dependency relationships of upstream open source projects, the license information, project links of some transitive dependencies or sub-components may not be fully listed or accurately noted in this section. If you find any open source project that should be listed but is omitted, any license status errors, or any incorrect project links, we sincerely apologize and welcome you to inform us through any of the "Feedback Links & Channels" below (except for the 4th channel, which is the dedicated feedback channel for upstream components). We will verify and supplement/correct it in a timely manner.
+7. **Omission & Errata Notice**: Due to the complex dependency relationships of upstream open source projects, the license information and project links of some transitive dependencies or sub-components may not be fully listed or accurately noted in this section. If you find any open source project that should be listed but is omitted, any license status errors, or any incorrect project links, we sincerely apologize and welcome you to inform us through any of the "Feedback Links & Channels" below. We will verify and supplement/correct it in a timely manner.
 8. **Source Code Release**: The packaging scripts and configs of this project are released under the Apache License 2.0, but the publication of source code may be handled at our discretion based on actual circumstances. For example, the source code of beta/inner-test versions may not be publicly available temporarily due to stability, security, or other reasons, while the source code of public release versions is usually published to this repository simultaneously. The actual content published in this repository shall prevail.
 
 ---
@@ -1916,14 +1758,15 @@ This application pulls the following public images via Docker at runtime, withou
 ### Links
 
 1. redroid container project: https://github.com/remote-android/redroid-doc
-2. Scrcpy container project: https://github.com/hqw700/ScrcpyOverWebRTC
-3. Scrcpy official docs: https://webrtc-phone.com/docs/
-4. Scrcpy official website: https://webrtc-phone.com/
-5. Android Emulator (China) Official Website: https://www.lin1740.de5.net/
+2. scrcpy project: https://github.com/Genymobile/scrcpy
+3. Pion WebRTC: https://github.com/pion/webrtc
+4. Android Emulator (China) Official Website: https://www.lin1740.de5.net/
 
 ### Acknowledgements
 
 - [redroid project] — Android in Docker
-- [Scrcpy scrcpy-over-webrtc] — WebRTC screen service
+- [scrcpy] — low-latency screen capture and control
+- [Pion] — WebRTC transport in Go
+- [fncast] — self-developed screen service of this project
 - fnOS development community
 - QQ user 「还得你老汪」 (HaiDeNiLaoWang) — provided the ARM test device for dual-platform real-hardware testing
