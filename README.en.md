@@ -34,7 +34,6 @@ Based on an Android container (redroid) + host-side fncast casting service, adap
 - [Known Limitations](#known-limitations)
 - [Feedback Links & Channels](#feedback-links--channels)
 - [Support the Publisher & Contributors](#support-the-publisher--contributors)
-- [Source Layout & Build](#source-layout--build)
 - [Open Source License & Disclaimer](#open-source-license--disclaimer)
 - [Acknowledgements & Links](#acknowledgements--links)
 
@@ -1592,156 +1591,54 @@ Or give a star to support the project.
 
 ---
 
-## Source Layout & Build
-
-`androidemu_all_3.9.9/` in this repository is a complete, buildable FPK source tree that matches the released package one-to-one.
-
-### Directory layout
-
-```
-androidemu_all_3.9.9/
-├── manifest                   # app manifest: version, name, dependent app, resources
-├── LICENSE                    # license, permission and security-boundary notes
-├── ICON.PNG / ICON_256.PNG    # app icons
-├── wizard/                    # install / upgrade / uninstall wizards (JSON)
-│   ├── install                #   root level, GMS, resolution, ports, network mode
-│   ├── upgrade
-│   └── uninstall
-├── config/                    # app-center "Configuration" page
-│   ├── privilege
-│   └── resource
-├── cmd/                       # lifecycle callbacks (run as the app package user)
-│   ├── main                   #   start entry (Python, brings up gateway and daemons)
-│   ├── install_init / install_callback
-│   ├── upgrade_init / upgrade_callback
-│   └── uninstall_init / uninstall_callback
-├── scripts/                   # host-side Go daemons and their shell wrappers
-└── app/                       # payload (packed into app.tgz)
-    ├── server/                #   unified gateway gateway_<arch> (Go), audio daemon
-    ├── scripts/               #   container control, boot guard, hotfix and checks
-    ├── docker/                #   docker-compose and container init files
-    ├── hwenc/                 #   hardware video encoder driver and notes
-    ├── translation/           #   32-bit ARM translation layer files
-    ├── ui/                    #   panel static assets
-    └── docs/                  #   technical evaluation documents
-```
-
-### Packing into an fpk
-
-An `fpk` is an **uncompressed tar** whose root holds `manifest`, `wizard`, `config`, `cmd`, `scripts` and the payload `app.tgz`:
-
-```bash
-cd androidemu_all_3.9.9
-
-# 1) payload
-tar --owner=0 --group=0 -cf ../app.tgz -C app .
-
-# 2) assemble the fpk (plain tar, do NOT add -z)
-tar --owner=0 --group=0 -cf ../androidemu_all_3.9.9.fpk \
-    manifest LICENSE ICON.PNG ICON_256.PNG wizard config cmd scripts app.tgz
-```
-
-Executable bits (`0755`) must be preserved: every `.sh`, `.py`, extension-less script (`cmd/main`, `cmd/*_callback`, `wizard/*`) plus the `gateway_*`, `daemon_*` and `supervisor*` binaries. Losing them makes the callbacks unrunnable after installation.
-
-### Building the Go gateway
-
-`app/server/gateway_amd64` and `app/server/gateway_arm64` are **compiled artifacts committed to this repository**; sources are `app/server/*.go` (standard library only, no third-party deps):
-
-```bash
-cd app/server
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o gateway_amd64 .
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o gateway_arm64 .
-```
-
-**Editing `.go` without rebuilding ships the old logic** — regenerate both architectures.
-
-### Contribution notes
-
-1. **Never commit `__pycache__` or `*.pyc`**: runtime caches are useless at run time but break file-count checks and look like leftovers.
-2. **Keep LF line endings**: `.gitattributes` sets `* -text` and `core.autocrlf` must stay `false`. CRLF makes packaged scripts fail with `$'\r': command not found`.
-3. **Preserve executable bits**: after cloning on Windows, git cannot see Unix modes (everything becomes `644`). Restore them with `git update-index --chmod=+x <file>`, using the released package's tar modes as the authority.
-4. **Read the `manifest` dependency first**: the app depends on fnOS app `binder_linux` for kernel binder; if missing or disabled the app center blocks installation.
-5. **Change ports in pairs**: `WEB_PORT` in `ports.conf`, the compose port mapping and the gateway's upstream port must agree, otherwise the panel cannot connect even though the container exposes the right port.
-
----
-
 ## Open Source License & Disclaimer
 
-### Open Source License
+### Scope of the Project License
 
-This application pulls the following public images via Docker at runtime, without modifying, bundling, or redistributing their source code or binaries:
+The Apache License 2.0 in the repository root applies only to original packaging scripts, configuration, adaptation code, and documentation that this project expressly places under that license. It does not replace any third-party license and grants no rights to proprietary components or to the source code of the fncast casting service.
 
-#### 1. redroid (Android Container)
-- Project: https://github.com/remote-android/redroid-doc
-- Author: zhouziyang (remote-android organization)
-- License Status:
-  - redroid itself: [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) (explicitly stated in upstream README)
-  - redroid-modules kernel module repo: [GPL-2.0](https://github.com/remote-android/redroid-modules/blob/master/LICENSE)
-  - In-container AOSP (Android Open Source Project): [Apache 2.0](https://source.android.com/setup/start/licenses)
-  - In-container Linux kernel related: GPL-2.0, Project: https://www.kernel.org/
-- Major in-container AOSP components (only important components listed, complete list subject to AOSP official statements):
-  - Bionic (Android C standard library): BSD, Project: https://android.googlesource.com/platform/bionic/
-  - Skia (2D graphics engine): BSD, Project: https://skia.org/
-  - Chromium (WebView browser engine): BSD / GPL / LGPL mixed, Project: https://www.chromium.org/
-  - OpenSSL (cryptography library): Apache 2.0, Project: https://www.openssl.org/
-  - zlib (compression library): zlib License, Project: https://zlib.net/
-  - libpng (PNG image library): libpng License, Project: http://www.libpng.org/
-  - FreeType (font rendering library): FreeType License / GPL, Project: https://www.freetype.org/
-  - FFmpeg (media codec, some versions): LGPL / GPL, Project: https://ffmpeg.org/
-- Built-in translation layers:
-  - libndk_translation (Google official NDK translation layer): Google proprietary component, built into redroid image, license terms see Google related agreements
-  - libhoudini (Intel translation layer, auto-downloaded in v3.8.1+): Intel proprietary component, downloaded from public sources, license terms see Intel related agreements
+The following are expressly excluded from the project's Apache-2.0 grant:
 
-#### 2. fncast (Screen Service)
-- Project: bundled in this repository and the FPK package
-- Author: 键盘敲粥香 (lin1740)
-- License: [MIT License](https://opensource.org/licenses/MIT)
-- Major direct dependencies:
-  - scrcpy (Author: Genymobile): [Apache 2.0](https://github.com/Genymobile/scrcpy/blob/master/LICENSE), Project: https://github.com/Genymobile/scrcpy
-  - Pion WebRTC (Author: pion organization): [MIT](https://github.com/pion/webrtc/blob/master/LICENSE), Project: https://github.com/pion/webrtc
-- Major transitive dependencies:
-  - Go language runtime and standard library: BSD, Project: https://go.dev/
-  - WebRTC related Go libraries (pion series): MIT, Project: https://github.com/pion
-  - Logging, config and other Go third-party libraries: MIT / Apache 2.0, see go.mod for details
+- fncast server, capture, control, protocol implementation, and other unpublished source code. fncast is a proprietary project component distributed only in compiled form unless the rightsholder gives written permission.
+- Proprietary components from Google, Intel, and other vendors, including libndk_translation, GMS, and Houdini.
+- redroid, AOSP, the Linux kernel, scrcpy, Pion WebRTC, the Go runtime, FFmpeg, redroid-hwenc, and other third-party open-source components, which remain governed by their respective upstream licenses.
+- APKs, plugins, images, fonts, media, and other content installed by users.
 
-#### 3. This Project's Packaging Scripts and Configs
-- Project: https://github.com/lin1740/fnos-android-emulator
-- Author: 键盘敲粥香 (lin1740)
-- License: [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0)
-  > Brief: The Apache License 2.0 allows anyone to freely use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of this software, provided that copyright notices, license copies, and NOTICE files (if any) are retained, and modifications to original files are stated. The software is provided "AS IS" without any express or implied warranty. This license includes explicit patent grant terms.
-- Includes: docker-compose configs, install/upgrade scripts, the Go gateway (gateway_amd64/arm64), the fncast screen service, status page, performance optimization scripts, locale/timezone fix (fix_locale), GPU render-mode switch (switch_render), etc. (adapted for fnOS)
-- Project source code link: See the "Publisher" blue link on the app detail page in fnOS App Center, or the project link in the app description
-- Note: the screen management page is part of this project; no upstream UI is reused.
+### Third-party Components
+
+1. **redroid and Android container**: redroid is primarily Apache-2.0; redroid-modules and Linux-kernel code are governed by GPL-2.0 or the applicable upstream license. AOSP modules use Apache-2.0, BSD, GPL, LGPL, and other licenses.
+2. **scrcpy**: Apache-2.0. Redistribution must retain copyright, license, NOTICE where applicable, and modification notices.
+3. **Pion WebRTC, Go, and Go modules**: MIT, BSD, Apache-2.0, and other permissive licenses. Closed binary distribution does not waive notice and attribution duties.
+4. **redroid-hwenc, AOSP Codec2 libraries, and FFmpeg interfaces**: each remains under its own license. If the actual FFmpeg build enables GPL components, the corresponding GPL obligations apply.
+5. **ARM translation components**: Google libndk_translation and Intel Houdini are proprietary compatibility components. Their rights and restrictions remain with their respective owners; this project does not claim trademark, sublicensing, or commercial redistribution rights.
+6. **GMS**: the installer defaults to **Do not install**. GMS is installed only after the user actively selects it and confirms the notice. The FPK itself contains no GMS binaries. GMS remains Google proprietary software and is not licensed under this project's Apache-2.0 license.
+
+### Open-source Obligations
+
+1. **Copyleft licenses take priority**: GPL, AGPL, LGPL, and licenses imposing source-availability, network-source, relinking, file-level disclosure, or modification-disclosure duties must be followed according to their exact version and upstream terms. Covered components and derivatives are not relicensed under this project's Apache-2.0 license.
+2. **GPL / AGPL components**: when distribution, propagation, linking, modification, or network use triggers the applicable license, provide the complete corresponding source, build scripts, modification records, license text, and all rights required by that license.
+3. **LGPL components**: retain notices and satisfy applicable source, modification, reverse-engineering-for-debugging, and relinking requirements. Static and dynamic linking can impose different duties.
+4. **MPL, EPL, CDDL, and other weak/file-level copyleft licenses**: publish covered files and modifications as required and retain notices, patent terms, and source-access information.
+5. **Apache-2.0, MIT, BSD, ISC, zlib, and similar permissive licenses**: may permit closed or commercial distribution when their conditions are met, but copyright, license, NOTICE, disclaimers, and modification notices must be retained.
+6. **Proprietary components**: public availability or aggregation with open-source software does not make them open source. No copying, modification, reverse engineering, sublicensing, or redistribution rights are granted unless the rightsholder authorizes them.
+7. **Selective source publication**: original install scripts, configuration, compliance fixes, and third-party modifications that must legally be disclosed are published under their applicable licenses. fncast and other expressly proprietary original components are not published as source. This policy never overrides mandatory copyleft obligations.
+8. **Corresponding source**: published source must match the released binary and version and include required build information, patches, and an accessible source location.
 
 ### Disclaimer
 
-1. This project is an unofficial third-party application, provided "AS IS", use at your own risk.
-2. This project is for learning and research purposes only, and must not be used for any illegal purpose.
-3. The publisher is not responsible for any data loss, system failure, or service interruption caused by using this application.
-4. Third-party components integrated in the application (redroid, scrcpy, Pion, etc.) are maintained by their respective authors, and their functionality, stability, and compliance are not controlled by this project.
-5. Users should back up important data themselves; this application does not guarantee the security and integrity of data in the container.
-6. This application itself does not actively collect your personal privacy data; all runtime data is stored on your local device. Casting is handled by the fncast service and does not contact any third-party casting authorization or signaling server.
-7. **Regarding GMS (Google Mobile Services)**: GMS (including Google Play Services, Google Play Store, Google Services Framework, etc.) is proprietary software of Google LLC, protected by copyright law and relevant international treaties. The application package itself **does not contain any GMS binaries**; only after the user actively selects "Install GMS" does the script extract files from a separate GMS file carrier image at runtime and install them into the Android container. By selecting to install GMS, you acknowledge and understand that: (1) Use of GMS is subject to Google's Terms of Service and Privacy Policy; (2) This project has not obtained official authorization or MADA certification from Google, and the distribution and use of GMS may carry legal risks, limited to personal learning and research purposes only; (3) After installation, GMS may have compatibility issues with some applications or system components, and this project is not responsible for any functional abnormalities, data loss, or system instability resulting therefrom; (4) If you intend to use it for commercial purposes or large-scale distribution, you must obtain formal authorization from Google yourself, otherwise you may face legal risks. Commercial users are recommended to consider open-source compliant alternatives such as microG.
-
-### Open Source Obligations
-
-1. **GPL-2.0 Component Obligations**: redroid-modules (kernel modules) and in-container Linux kernel related code follow the GPL-2.0 license. This application only pulls the redroid image from public repositories at runtime, without modifying or redistributing its source code or binaries. Legally, this constitutes "mere aggregation" and does not constitute a derivative work. However, if users modify, recompile, or redistribute the above GPL-2.0 components, they must strictly comply with GPL-2.0 open source obligations (including publishing modified source code, retaining copyright notices, etc.).
-2. **Apache 2.0 Component Obligations**: Components following the Apache 2.0 license such as AOSP and scrcpy must retain copyright notices, license copies, and NOTICE files when redistributed.
-3. **MIT / BSD Component Obligations**: Components following MIT or BSD licenses such as Pion WebRTC and the Go standard library must retain copyright notices, license statements, and disclaimers when redistributed. MIT/BSD licenses are relatively permissive, allowing modification, redistribution, and commercial use, but original copyright and license statements must be retained.
-4. **Proprietary components**: See [Third-party components and redistribution](THIRD_PARTY_NOTICES.md) for the status of Google's translation libraries, Intel Houdini and GMS.
-5. **fncast Components**: fncast is released under the MIT license; it can be modified, redistributed, and used commercially with the copyright and license notice retained, and contains no non-commercial binary core.
-6. **This Project's Code**: Packaging scripts and configs are released under the Apache License 2.0, freely usable, modifiable, and distributable, with copyright notices, license copies, and NOTICE files (if any) retained, and modifications to original files stated.
+1. This is an unofficial third-party application and is not affiliated with or endorsed by fnOS, redroid, Google, Intel, Genymobile, Pion, FFmpeg, or other upstream organizations unless expressly stated in writing.
+2. The software is provided **AS IS**. To the maximum extent permitted by law, no warranty is made regarding merchantability, fitness for a particular purpose, uninterrupted operation, error-free operation, or non-infringement.
+3. Back up important data before installation, upgrade, uninstall, image modification, hardware acceleration, opening ADB/casting ports, or installing third-party applications.
+4. GMS is not installed by default. Account, privacy, compatibility, authorization, and regional-compliance issues arising from user-installed GMS, Houdini, APKs, plugins, or images remain subject to the relevant rightsholder terms.
+5. Third-party functionality, maintenance status, and licenses may change. Releases must be checked against the actual shipped versions, LICENSE/NOTICE files, source, and build configuration.
+6. The project body does not charge by license, device count, or activation code. Voluntary donations do not change third-party licenses or grant proprietary-component rights.
+7. Names, marks, and logos are used only to identify compatible components and remain the property of their owners.
 
 ### Additional Notes
 
-1. **Trademarks and Logos**: The names, trademarks, and logos of redroid, scrcpy, WebRTC, Pion, and other projects belong to their respective authors or organizations. This project uses these names only for technical integration descriptions, does not claim any trademark rights, and does not imply any official partnership or endorsement with these projects.
-2. **Project Endorsement**: The integration and use of upstream open source components in this project only represents technical compatibility adaptation, and does not represent the upstream authors' recognition, recommendation, or endorsement of this project; the quality, security, and maintenance of each upstream component are the responsibility of its original authors.
-3. **Upstream Changes**: Upstream open source projects may adjust features, interfaces, or license terms with version iterations. This project will try to follow up and adapt, but is not responsible for compatibility issues or license status changes caused by upstream changes; in case of major changes, please refer to the official announcements of each upstream project.
-4. **Component Integrity**: This application pulls upstream official images from public container repositories at runtime, and does not modify or repackage the code inside the images; if users replace or modify upstream images on their own, any functional anomalies or compliance issues resulting therefrom are the user's responsibility.
-5. **Patent Licensing**: The Apache 2.0 license includes patent grant clauses from contributors, while MIT and BSD licenses do not involve explicit patent grants; users should assess patent risks on their own when using, modifying, or redistributing related components.
-6. **Export Control**: Some codec and encryption technologies involved in this project may be subject to export control regulations of certain countries or regions; users should ensure compliance with relevant local laws and regulations when using or redistributing across borders.
-7. **Omission & Errata Notice**: Due to the complex dependency relationships of upstream open source projects, the license information and project links of some transitive dependencies or sub-components may not be fully listed or accurately noted in this section. If you find any open source project that should be listed but is omitted, any license status errors, or any incorrect project links, we sincerely apologize and welcome you to inform us through any of the "Feedback Links & Channels" below. We will verify and supplement/correct it in a timely manner.
-8. **Source Code Release**: The packaging scripts and configs of this project are released under the Apache License 2.0, but the publication of source code may be handled at our discretion based on actual circumstances. For example, the source code of beta/inner-test versions may not be publicly available temporarily due to stability, security, or other reasons, while the source code of public release versions is usually published to this repository simultaneously. The actual content published in this repository shall prevail.
+- THIRD_PARTY_NOTICES.md and licenses/INDEX.txt are the package's license indexes. If either differs from the shipped binaries, release must stop until corrected.
+- GPL and copyleft obligations cannot be satisfied merely by naming the license; corresponding source, build configuration, patches, version information, and a durable source location must also be maintained.
+- Disclosure of proprietary translation layers and GMS is not a license grant. If a rightsholder requires removal, the component must be removed or replaced by an expressly authorized alternative.
 
 ---
 
