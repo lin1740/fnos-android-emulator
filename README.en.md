@@ -8,7 +8,7 @@
 
 Run an Android 12 virtual machine on fnOS with one click, remote control via browser, supporting WebRTC screen casting, ADB connection, APK installation, file management, and more.
 
-Based on an Android container (redroid) + host-side self-developed fncast casting service, adapted for the fnOS unified gateway; no third-party casting image or licensed component is required.
+Based on an Android container (redroid) + host-side fncast casting service, adapted for the fnOS unified gateway; no third-party casting image or licensed component is required.
 <img width="1288" height="891" alt="firefox exe_20261128_173237" src="https://github.com/user-attachments/assets/83d88119-f6e9-44d8-8b60-7a299f4fe1ae" />
 
 ---
@@ -55,7 +55,7 @@ Based on an Android container (redroid) + host-side self-developed fncast castin
 - Browser-based remote control (no client): WebRTC (H.264/Opus); video prefers the low-latency scrcpy channel with screenrecord fallback
 - fnOS unified gateway integration: one-click from App Center, login state injected
 - ADB debugging (5556), file manager, terminal, serial console (off by default)
-- Self-developed fncast casting service: no third-party casting agent; supports multi-device management
+- fncast casting service: no third-party casting agent; supports multi-device management
 
 **Install & operations**
 - Pre-install checks: binder driver, memory (<1GB blocks), Docker, disk (<2GB blocks), GPU capability
@@ -406,7 +406,7 @@ Then access the console at `http://<your-domain>:18445`. Whether WebRTC media ca
 
 ## Default Account
 
-Self-developed fncast casting service default login account:
+fncast casting service default login account:
 
 | Item | Value |
 |------|-------|
@@ -924,7 +924,7 @@ This app has passed fnOS official 7-point self-check (basic info, permission dec
 ### 6. Paid Features Note
 
 - This app itself is completely free
-- 3.9.9 uses self-developed fncast, with no dependency on any third-party casting authorization; no device-count limit and no activation code
+- 3.9.9 uses fncast, with no dependency on any third-party casting authorization; no device-count limit and no activation code
 - No paid features are included and no upstream authorization fees apply
 
 ### 7. GMS (Google Mobile Services) Compliance Note
@@ -1570,7 +1570,7 @@ To use a trusted certificate, replace the certificate/key used by 18446 with a r
 3. **fnOS APP**: Some versions have limited WebRTC support in their WebView, so a mobile browser is recommended
 4. **ARM app compatibility**: ARM64 apps with anti-emulator detection or complex JIT may crash (translation layer capability boundary)
 5. **redroid privileged mode**: Android main container needs privileged (redroid upstream official requirement, non-privileged tested can't boot), but only applies inside container, app itself doesn't request host root
-6. **Casting authorization**: 3.9.9 uses self-developed fncast with no third-party license, device-count limit, or activation code
+6. **Casting authorization**: 3.9.9 uses fncast with no third-party license, device-count limit, or activation code
 
 ---
 
@@ -1692,7 +1692,7 @@ This application pulls the following public images via Docker at runtime, withou
   - libndk_translation (Google official NDK translation layer): Google proprietary component, built into redroid image, license terms see Google related agreements
   - libhoudini (Intel translation layer, auto-downloaded in v3.8.1+): Intel proprietary component, downloaded from public sources, license terms see Intel related agreements
 
-#### 2. fncast (Self-developed Screen Service)
+#### 2. fncast (Screen Service)
 - Project: bundled in this repository and the FPK package
 - Author: 键盘敲粥香 (lin1740)
 - License: [MIT License](https://opensource.org/licenses/MIT)
@@ -1709,7 +1709,7 @@ This application pulls the following public images via Docker at runtime, withou
 - Author: 键盘敲粥香 (lin1740)
 - License: [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0)
   > Brief: The Apache License 2.0 allows anyone to freely use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of this software, provided that copyright notices, license copies, and NOTICE files (if any) are retained, and modifications to original files are stated. The software is provided "AS IS" without any express or implied warranty. This license includes explicit patent grant terms.
-- Includes: docker-compose configs, install/upgrade scripts, the Go gateway (gateway_amd64/arm64), the fncast screen service, status page, performance optimization scripts, locale/timezone fix (fix_locale), GPU render-mode switch (switch_render), etc. (all self-developed by this project, adapted for fnOS platform)
+- Includes: docker-compose configs, install/upgrade scripts, the Go gateway (gateway_amd64/arm64), the fncast screen service, status page, performance optimization scripts, locale/timezone fix (fix_locale), GPU render-mode switch (switch_render), etc. (adapted for fnOS)
 - Project source code link: See the "Publisher" blue link on the app detail page in fnOS App Center, or the project link in the app description
 - Note: the screen management page is part of this project; no upstream UI is reused.
 
@@ -1720,7 +1720,7 @@ This application pulls the following public images via Docker at runtime, withou
 3. The publisher is not responsible for any data loss, system failure, or service interruption caused by using this application.
 4. Third-party components integrated in the application (redroid, scrcpy, Pion, etc.) are maintained by their respective authors, and their functionality, stability, and compliance are not controlled by this project.
 5. Users should back up important data themselves; this application does not guarantee the security and integrity of data in the container.
-6. This application itself does not actively collect your personal privacy data; all runtime data is stored on your local device. Casting is handled by the self-developed fncast service and does not contact any third-party casting authorization or signaling server.
+6. This application itself does not actively collect your personal privacy data; all runtime data is stored on your local device. Casting is handled by the fncast service and does not contact any third-party casting authorization or signaling server.
 7. **Regarding GMS (Google Mobile Services)**: GMS (including Google Play Services, Google Play Store, Google Services Framework, etc.) is proprietary software of Google LLC, protected by copyright law and relevant international treaties. The application package itself **does not contain any GMS binaries**; only after the user actively selects "Install GMS" does the script extract files from a separate GMS file carrier image at runtime and install them into the Android container. By selecting to install GMS, you acknowledge and understand that: (1) Use of GMS is subject to Google's Terms of Service and Privacy Policy; (2) This project has not obtained official authorization or MADA certification from Google, and the distribution and use of GMS may carry legal risks, limited to personal learning and research purposes only; (3) After installation, GMS may have compatibility issues with some applications or system components, and this project is not responsible for any functional abnormalities, data loss, or system instability resulting therefrom; (4) If you intend to use it for commercial purposes or large-scale distribution, you must obtain formal authorization from Google yourself, otherwise you may face legal risks. Commercial users are recommended to consider open-source compliant alternatives such as microG.
 
 ### Open Source Obligations
@@ -1728,8 +1728,8 @@ This application pulls the following public images via Docker at runtime, withou
 1. **GPL-2.0 Component Obligations**: redroid-modules (kernel modules) and in-container Linux kernel related code follow the GPL-2.0 license. This application only pulls the redroid image from public repositories at runtime, without modifying or redistributing its source code or binaries. Legally, this constitutes "mere aggregation" and does not constitute a derivative work. However, if users modify, recompile, or redistribute the above GPL-2.0 components, they must strictly comply with GPL-2.0 open source obligations (including publishing modified source code, retaining copyright notices, etc.).
 2. **Apache 2.0 Component Obligations**: Components following the Apache 2.0 license such as AOSP and scrcpy must retain copyright notices, license copies, and NOTICE files when redistributed.
 3. **MIT / BSD Component Obligations**: Components following MIT or BSD licenses such as Pion WebRTC and the Go standard library must retain copyright notices, license statements, and disclaimers when redistributed. MIT/BSD licenses are relatively permissive, allowing modification, redistribution, and commercial use, but original copyright and license statements must be retained.
-4. **Proprietary Components**: libndk_translation (Google) and libhoudini (Intel) are vendor proprietary components; this application does not redistribute them, only uses them with upstream images or auto-downloads at runtime; users should comply with the corresponding vendor's terms of use.
-5. **fncast Components**: fncast is self-developed by this project and released under the MIT license; it can be modified, redistributed, and used commercially with the copyright and license notice retained, and contains no non-commercial binary core.
+4. **Proprietary components**: See [Third-party components and redistribution](THIRD_PARTY_NOTICES.md) for the status of Google's translation libraries, Intel Houdini and GMS.
+5. **fncast Components**: fncast is released under the MIT license; it can be modified, redistributed, and used commercially with the copyright and license notice retained, and contains no non-commercial binary core.
 6. **This Project's Code**: Packaging scripts and configs are released under the Apache License 2.0, freely usable, modifiable, and distributable, with copyright notices, license copies, and NOTICE files (if any) retained, and modifications to original files stated.
 
 ### Additional Notes
@@ -1759,6 +1759,6 @@ This application pulls the following public images via Docker at runtime, withou
 - [redroid project] — Android in Docker
 - [scrcpy] — low-latency screen capture and control
 - [Pion] — WebRTC transport in Go
-- [fncast] — self-developed screen service of this project
+- [fncast] — screen service of this project
 - fnOS development community
 - QQ user 「还得你老汪」 (HaiDeNiLaoWang) — provided the ARM test device for dual-platform real-hardware testing
