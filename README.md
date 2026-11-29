@@ -34,7 +34,6 @@
 - [已知限制](#已知限制)
 - [问题、建议反馈链接和渠道](#问题建议反馈链接和渠道)
 - [对发布者和其他贡献者的支持](#对发布者和其他贡献者的支持)
-- [源码结构与构建](#源码结构与构建)
 - [开源许可和免责声明](#开源许可和免责声明)
 - [致谢和导向链接](#致谢和导向链接)
 
@@ -1593,159 +1592,54 @@ OpenGL ES 渲染：主流 ARM SoC（Mali/Adreno/VideoCore）与 x86 AMD/Intel �
 
 ---
 
-## 源码结构与构建
-
-本仓库的 `androidemu_all_3.9.9/` 是一份完整可打包的 FPK 源码树，与发布包内容一一对应。
-
-### 目录结构
-
-```
-androidemu_all_3.9.9/
-├── manifest                   # 应用清单：版本、名称、依赖应用、资源声明
-├── LICENSE                    # 使用许可、权限与安全边界说明
-├── ICON.PNG / ICON_256.PNG    # 应用图标
-├── wizard/                    # 安装 / 升级 / 卸载向导（JSON）
-│   ├── install                #   含运行级别、GMS、分辨率、端口、网络方式等步骤
-│   ├── upgrade
-│   └── uninstall
-├── config/                    # 应用中心「配置」页
-│   ├── privilege
-│   └── resource
-├── cmd/                       # 生命周期回调（飞牛以应用包用户身份执行）
-│   ├── main                   #   启动入口（Python，负责拉起网关与各类守护）
-│   ├── install_init / install_callback
-│   ├── upgrade_init / upgrade_callback
-│   └── uninstall_init / uninstall_callback
-├── scripts/                   # 宿主侧 Go 守护与其 shell 外壳
-└── app/                       # 应用本体（打包进 app.tgz）
-    ├── server/                #   统一网关 gateway_<arch>（Go）、音频守护
-    ├── scripts/               #   容器启停、开机守卫、热更与各类巡检脚本
-    ├── docker/                #   docker-compose 与容器初始化文件
-    ├── hwenc/                 #   硬件视频编码驱动与说明
-    ├── translation/           #   32 位 ARM 翻译层文件
-    ├── ui/                    #   面板静态资源
-    └── docs/                  #   技术评估文档
-```
-
-### 打包成 fpk
-
-`fpk` 本身是一个**未压缩的 tar 包**，根层放 `manifest`、`wizard`、`config`、`cmd`、`scripts` 与应用本体 `app.tgz`：
-
-```bash
-cd androidemu_all_3.9.9
-
-# 1) 应用本体
-tar --owner=0 --group=0 -cf ../app.tgz -C app .
-
-# 2) 组装 fpk（注意是纯 tar，不要加 -z）
-tar --owner=0 --group=0 -cf ../androidemu_all_3.9.9.fpk \
-    manifest LICENSE ICON.PNG ICON_256.PNG wizard config cmd scripts app.tgz
-```
-
-打包时必须保留可执行位（`0755`）：所有 `.sh`、`.py`、无扩展名脚本（`cmd/main`、`cmd/*_callback`、`wizard/*`）以及 `gateway_*`、`daemon_*`、`supervisor*` 二进制。权限丢失会导致安装后回调直接无法执行。
-
-### 编译 Go 网关
-
-`app/server/gateway_amd64`、`app/server/gateway_arm64` 是**提交进仓库的编译产物**，源码为 `app/server/*.go`（纯标准库，无第三方依赖）：
-
-```bash
-cd app/server
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o gateway_amd64 .
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o gateway_arm64 .
-```
-
-**只改 `.go` 不重新编译，打出来的包仍然跑旧逻辑**，两个架构都要重新生成。
-
-### 提交 / 二次开发注意事项
-
-1. **不要提交 `__pycache__` 与 `*.pyc`**：Python 运行时缓存对运行没有任何作用，却会让打包文件计数对不上，也容易被误认为残留文件。
-2. **保持 LF 行尾**：仓库根 `.gitattributes` 已设 `* -text`，`core.autocrlf` 也应为 `false`。一旦被转成 CRLF，打包后脚本会报 `$'\r': command not found`，安装直接失败。
-3. **保留可执行位**：在 Windows 上克隆后，git 拿不到 Unix 权限位（默认全变 `644`）。提交前需用 `git update-index --chmod=+x <文件>` 逐个补回；可用发布包内 tar 的权限作为权威对照。
-4. **改动前先看 `manifest` 的依赖声明**：应用依赖飞牛应用中心的 `binder_linux` 提供内核 binder，缺失或未启用时应用中心会阻止安装。
-5. **改端口逻辑要成对改**：`ports.conf` 的 `WEB_PORT`、compose 的端口映射、网关读取的上游端口三处必须一致，否则会出现「容器端口正常但面板连不上」。
-
----
-
 ## 开源许可和免责声明
 
-### 开源许可
+### 许可适用范围
 
-本应用运行时通过 Docker 拉取以下公开镜像，不修改、不捆绑、不分发其源码与二进制：
+本仓库根目录的 Apache License 2.0 仅适用于由本项目原创并明确纳入该许可证的打包脚本、配置文件、适配代码和文档。它不改变、替代或覆盖任何第三方组件的许可证，也不授予对专有组件或 fncast 投屏服务源码的权利。
 
-#### 1. redroid（安卓容器）
-- 项目地址：https://github.com/remote-android/redroid-doc
-- 原作者：zhouziyang（remote-android 组织）
-- 许可证状态：
-  - redroid 本身：[Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0)（上游 README 明确声明）
-  - redroid-modules 内核模块仓库：[GPL-2.0](https://github.com/remote-android/redroid-modules/blob/master/LICENSE)
-  - 容器内 AOSP（Android 开源项目）：[Apache 2.0](https://source.android.com/setup/start/licenses)
-  - 容器内 Linux 内核相关：GPL-2.0，项目地址：https://www.kernel.org/
-- 容器内主要 AOSP 组件（仅列重要组件，完整列表以 AOSP 官方声明为准）：
-  - Bionic（Android C 标准库）：BSD，项目地址：https://android.googlesource.com/platform/bionic/
-  - Skia（2D 图形引擎）：BSD，项目地址：https://skia.org/
-  - Chromium（WebView 浏览器内核）：BSD / GPL / LGPL 混合，项目地址：https://www.chromium.org/
-  - OpenSSL（加密库）：Apache 2.0，项目地址：https://www.openssl.org/
-  - zlib（压缩库）：zlib License，项目地址：https://zlib.net/
-  - libpng（PNG 图像库）：libpng License，项目地址：http://www.libpng.org/
-  - FreeType（字体渲染库）：FreeType License / GPL，项目地址：https://www.freetype.org/
-  - FFmpeg（媒体编解码，部分版本）：LGPL / GPL，项目地址：https://ffmpeg.org/
-- 内置翻译层：
-  - libndk_translation（Google 官方 NDK 翻译层）：Google 专有组件，随 redroid 镜像内置，许可条款见 Google 相关协议
-  - libhoudini（Intel 翻译层，v3.8.1+ 自动下载）：Intel 专有组件，从公开渠道下载，许可条款见 Intel 相关协议
+以下内容明确排除在本项目 Apache License 2.0 授权范围之外：
 
-#### 2. fncast（投屏服务）
-- 项目地址：https://github.com/lin1740/fnos-android-emulator
-- 作者：本项目（键盘敲粥香 / lin1740）
-- 许可证：[MIT License](https://opensource.org/licenses/MIT)（ Go 服务、前端页面与投屏控制逻辑）
-- 主要直接依赖：
-  - scrcpy（作者：Genymobile）：[Apache 2.0](https://github.com/Genymobile/scrcpy/blob/master/LICENSE)，项目地址：https://github.com/Genymobile/scrcpy
-  - Pion WebRTC（作者：pion 组织）：[MIT](https://github.com/pion/webrtc/blob/master/LICENSE)，项目地址：https://github.com/pion/webrtc
-- 主要传递依赖（仅列重要组件，完整列表以各项目官方声明为准）：
-  - Go 语言运行时及标准库：BSD，项目地址：https://go.dev/
-  - 日志、配置等 Go 第三方库：MIT / Apache 2.0，详见 go.mod
-- 说明：3.9.9 起不再依赖任何第三方投屏镜像、agent、coturn 或投屏授权组件，也不内置 TURN 中继
+- fncast 投屏服务的服务端、采集端、控制逻辑、协议实现及其未公开源码；fncast 为本项目专有组件，仅随应用以编译形式提供，未经权利人书面许可不得复制、修改、反编译、再分发或用于其他产品。
+- Google libndk_translation、GMS，Intel Houdini 等厂商专有组件；其权利归对应权利人所有，本项目许可证不对其授权。
+- redroid、AOSP、Linux 内核、scrcpy、Pion WebRTC、Go 运行时、FFmpeg、redroid-hwenc 及其他第三方开源组件；这些组件始终适用各自上游许可证。
+- 用户自行安装的 APK、插件、镜像、字体、媒体和其他内容。
 
-#### 3. 本项目打包脚本和配置
-- 项目地址：https://github.com/lin1740/fnos-android-emulator
-- 原作者：键盘敲粥香（lin1740）
-- 许可证：[Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0)
-  > 简要说明：Apache License 2.0 允许任何人免费使用、复制、修改、合并、发布、分发、再许可和销售本软件的副本，前提是保留版权声明、许可证副本和 NOTICE 文件（如有），并声明对原文件的修改。本软件按"现状"提供，不提供任何明示或默示的担保。该许可证包含明确的专利授权条款。
-- 包含：docker-compose 配置、安装/升级脚本、Go 网关（gateway_amd64/arm64）、fncast 投屏服务、状态页、性能优化脚本、语言时区修正（fix_locale）、GPU 渲染模式切换（switch_render）等（均为本项目自行开发，适配飞牛 fnOS 平台）
-- 项目源码链接：见飞牛应用中心本应用详情页的「发布者」蓝色链接，或应用介绍中的项目链接
-- 说明：面板 UI、投屏页面与 fncast 服务均为本项目自行开发，不依赖任何第三方投屏 UI
+### 第三方组件与许可
 
-> **许可提示**：仓库根目录的 Apache-2.0 许可证继续适用，带独立许可证的组件按各自条款处理。见 [第三方组件与分发说明](THIRD_PARTY_NOTICES.md)。
-
-### 免责声明
-
-1. 本项目为非官方第三方应用，按"现状"（AS IS）提供，使用风险自负。
-2. 本项目仅用于学习和研究目的，不得用于任何违法用途。
-3. 使用本应用产生的任何数据丢失、系统故障、服务中断等问题，发布者不承担任何责任。
-4. 应用内集成的第三方组件（如 redroid、scrcpy 等）由各自作者维护，其功能、稳定性和合规性不受本项目控制；fncast 为本项目的投屏组件。
-5. 用户应自行备份重要数据，本应用不对容器内数据的安全性和完整性做出保证。
-6. 本应用本身不主动收集您的个人隐私数据，所有运行数据均存储在您的本地设备中。3.9.9 不包含任何第三方投屏授权校验或上游信令服务器，投屏连接只在您的 NAS 与浏览器之间建立。
-7. **关于 GMS（谷歌移动服务）**：GMS（Google Mobile Services）包括 Google Play 服务、Google Play 商店、Google 服务框架等组件，均为 Google LLC 的专有软件，受著作权法和相关国际条约保护。本应用安装包本身**不包含任何 GMS 二进制文件**，仅在用户主动选择"安装 GMS 服务"后，运行时从独立的 GMS 文件载体镜像中提取文件安装到安卓容器。用户选择安装 GMS 即表示您已阅读并理解：(1) GMS 的使用需遵守 Google 的相关服务条款和隐私政策；(2) 本项目未获得 Google 的官方授权或 MADA 认证，GMS 的分发和使用可能存在法律风险，仅限个人学习和研究用途；(3) GMS 安装后可能与部分应用或系统组件存在兼容性问题，由此导致的功能异常、数据丢失或系统不稳定，本项目不承担责任；(4) 如您用于商业用途或大规模分发，需自行获得 Google 的正式授权，否则可能面临法律风险。建议商业用户优先考虑 microG 等开源合规替代方案。
+1. **redroid 与 Android 容器**：redroid 主体采用 Apache License 2.0；redroid-modules 和 Linux 内核相关代码适用 GPL-2.0 或其对应上游许可证；AOSP 各模块分别适用 Apache-2.0、BSD、GPL、LGPL 等许可证。完整义务以实际使用版本随附的 LICENSE、NOTICE 和源码声明为准。
+2. **scrcpy**：采用 Apache License 2.0。再分发时保留版权声明、许可证文本、NOTICE（如有）并标明修改。
+3. **Pion WebRTC、Go 与 Go 模块**：分别采用 MIT、BSD、Apache-2.0 等宽松许可证。二进制闭源分发不免除保留版权、许可证和免责声明的义务；具体版本见安装包内的 THIRD_PARTY_NOTICES.md 与 licenses/INDEX.txt。
+4. **redroid-hwenc、AOSP Codec2 系统库与 FFmpeg 接口**：redroid-hwenc 上游采用 Apache-2.0；随附的 AOSP 库及运行时调用的 FFmpeg 分别适用其自身许可证。若实际 FFmpeg 构建启用了 GPL 组件，则必须按照该 GPL 版本履行对应源码和再分发义务，不能仅按 LGPL 或本项目 Apache-2.0 处理。
+5. **ARM 翻译组件**：Google libndk_translation 与 Intel Houdini 为专有组件，用于提高 x86 Android 容器运行 ARM 应用的兼容性。它们不属于本项目开源部分，权利与使用限制归 Google、Intel 等对应权利人；本项目仅作兼容性集成与事实说明，不声称获得其商标、再许可或商业分发授权。用户使用、提取或再分发时应自行遵守权利人的条款。
+6. **GMS（Google Mobile Services）**：安装向导默认选择“不安装”。只有用户主动选择安装并确认提示后，程序才会从独立载体提取并安装；FPK 本身不包含 GMS 二进制。GMS 属 Google 专有软件，不受本项目 Apache License 2.0 授权，使用者应遵守 Google 服务条款、隐私政策及所在地法律。公开可获取或由开源项目整理，不等于专有二进制获得了自由再分发授权。
 
 ### 开源义务说明
 
-1. **GPL-2.0 组件义务**：redroid-modules（内核模块）及容器内 Linux 内核相关代码遵循 GPL-2.0 许可证。本应用仅运行时从公开仓库拉取 redroid 镜像，不修改、不重分发其源码与二进制。在法律定性上属于“单纯聚合”，不构成衍生作品。 但用户若自行修改、重编译或再分发上述 GPL-2.0 组件，需严格遵守 GPL-2.0 的开源义务（包括公开修改后的源码、保留版权声明等）。
-2. **Apache 2.0 组件义务**：AOSP、scrcpy 等遵循 Apache 2.0 许可证的组件，再分发时须保留版权声明、许可证副本和 NOTICE 文件。
-3. **MIT / BSD 组件义务**：Pion WebRTC、Go 标准库等遵循 MIT 或 BSD 许可证的组件，再分发时须保留版权声明、许可证声明和免责声明。MIT/BSD 许可证较为宽松，允许修改、再分发和商用，但必须保留原始版权和许可声明。
-4. **专有组件**：Google 翻译库、Intel Houdini 与 GMS 的分发状态见 [第三方组件与分发说明](THIRD_PARTY_NOTICES.md)。
-5. **本项目代码**：打包脚本、配置与 fncast 服务以 MIT / Apache License 2.0 开放，可自由使用、修改和分发，须保留版权声明、许可证副本和 NOTICE 文件（如有），并声明对原文件的修改。
+1. **强互惠许可证优先适用**：任何 GPL、AGPL、LGPL 以及具有类似源码公开、网络提供源码、可重新链接、文件级公开或修改公开义务的组件，均必须严格按照其具体版本和上游作者的许可证履行义务。相应组件及其依法覆盖的修改或衍生部分，不适用本项目本体的 Apache License 2.0，也不能通过本项目声明改成闭源。
+2. **GPL / AGPL 类组件**：分发对应二进制或构成许可证所定义的传播、修改、链接或网络服务行为时，应提供完整且对应版本的源代码、构建脚本、修改记录和许可证文本，并给予接收者许可证规定的权利。是否触发以及覆盖范围以具体许可证版本和实际组合方式为准，不能仅以“单纯聚合”一句概括所有场景。
+3. **LGPL 类组件**：除保留许可证和版权声明外，还应满足对应源代码、修改公开、反向工程调试许可及重新链接等要求；静态链接与动态链接的义务可能不同。
+4. **MPL、EPL、CDDL 等文件级或弱互惠许可证**：至少应按对应许可证公开被覆盖文件及其修改，并保留通知、专利和源码获取要求。不同许可证之间是否兼容必须逐项判断。
+5. **Apache-2.0、MIT、BSD、ISC、zlib 等宽松许可证**：允许在满足条件时用于闭源或商业发行，但必须保留上游版权、许可证、NOTICE、免责声明及修改说明；本项目不会把第三方版权声明改写为自己的版权。
+6. **专有组件**：不因与开源项目一起分发、公开可下载或写入本说明而变成开源。本项目许可证不授予复制、修改、反编译、再许可或再分发权；需要授权的，应由使用者或发行者向权利人取得。
+7. **选择性源码公开**：本项目原创的安装脚本、配置、合规修复及依法必须公开的第三方修改，按照各自标注的许可证公开；fncast 和其他明确标注为专有的原创组件不公开源码。任何依法必须公开的 GPL、AGPL、LGPL、MPL、EPL、CDDL 等组件或修改，不得被“选择性公开”条款排除。
+8. **源码对应性**：公开源码必须与实际发布二进制和版本对应，并包含许可证要求的构建信息、补丁及获取方式。仓库中没有某项源码，不代表其开源义务被免除。
+
+### 免责声明
+
+1. 本项目是非官方第三方应用，与飞牛、redroid、Google、Intel、Genymobile、Pion、FFmpeg及其他上游组织不存在隶属、授权、合作或背书关系，除非另有书面说明。
+2. 软件按“现状”（AS IS）提供。在法律允许的最大范围内，发布者不对适销性、特定用途适用性、不中断运行、无错误或不侵权作保证；但本声明不排除法律不得排除的责任。
+3. 用户应在安装、升级、卸载、修改镜像、启用硬件加速、开放 ADB/投屏端口及安装第三方应用前自行备份重要数据，并评估容器共享宿主内核、特权模式和公网暴露风险。
+4. 本应用默认不安装 GMS；用户主动安装 GMS、Houdini、第三方 APK、插件或镜像后产生的账号、隐私、兼容、授权与地区合规问题，由相应使用者依据权利人条款处理。
+5. 第三方项目的功能、安全、维护状态和许可证可能变化。发行前应以实际发布版本的上游许可证、NOTICE、源码和构建配置为准；本说明发现遗漏或错误后将及时更正。
+6. 本应用本体不以出售许可证、设备数量授权或激活码方式收费。赞赏属于自愿支持，不改变第三方许可证，也不产生专有组件授权。
+7. 商标、项目名称和标识仅用于识别兼容组件，其权利归各自权利人所有。
 
 ### 其他说明
 
-1. **关于商标与标识**：redroid、scrcpy、WebRTC、Pion 等名称及相关标识的商标权、著作权均归各自原作者或组织所有，本项目仅在技术集成层面使用这些名称进行说明，不主张任何商标权利，也不暗示与上述项目存在官方合作或背书关系。
-2. **关于项目背书**：本项目对上游开源组件的集成和使用，仅代表技术层面的兼容性适配，不代表上游作者对本项目的认可、推荐或背书；各上游组件的质量、安全性及更新维护由其原作者负责。
-3. **关于上游变更**：上游开源项目可能随版本迭代调整功能、接口或许可证条款，本项目将尽力跟进适配，但不对上游变更导致的兼容性问题或许可状态变化承担责任；如遇重大变更，建议以各上游项目官方公告为准。
-4. **关于组件完整性**：本应用运行时从公开容器仓库拉取上游官方镜像，不对镜像内代码进行修改或二次打包；如用户自行替换或修改上游镜像，由此产生的功能异常或合规问题由用户自行负责。
-5. **关于专利授权**：Apache 2.0 许可证包含贡献者的专利授权条款，MIT 和 BSD 许可证不涉及明确的专利授权；用户在使用、修改或再分发相关组件时，应自行评估专利风险。
-6. **关于出口管制**：本项目涉及的部分编解码、加密技术可能受某些国家或地区的出口管制法规约束，用户在跨境使用或再分发时，应确保遵守所在地的相关法律法规。
-7. **关于遗漏与勘误声明**：由于上游开源项目的依赖关系较为复杂，部分传递依赖或子组件的许可证信息、项目链接可能未能在本章节中逐一完整列举或准确标注。若您发现有应列而未列的开源项目、许可证状态有误，或项目链接存在错误，我们深表歉意，欢迎通过下方「问题、建议反馈链接和渠道」中的任意渠道告知我们，我们将在核实后及时补充、更正。
-8. **关于源代码发布**：本项目的打包脚本和配置以 Apache License 2.0 开放，但源代码的发布可能基于实际情况酌情处理。例如，内测版本的源代码可能因稳定性、安全性或其他原因暂不公开，公测版本的源代码通常会同步发布至本仓库。具体以本仓库实际发布的内容为准。
-
----
+- 安装包中的第三方许可证索引以 THIRD_PARTY_NOTICES.md 和 licenses/INDEX.txt 为准；两者与实际二进制不一致时，应先停止发布并补齐。
+- 对 GPL 或类 GPL 组件，不能仅标注许可证名称；发布者还应保存对应源码、构建配置、补丁、版本和可持续访问的源码获取地址。
+- 对专有翻译层和 GMS，本说明用于披露权属与风险，不构成授权。若权利人要求停止使用或分发，应及时移除或切换到获得明确授权的替代方案。
 
 ## 致谢和导向链接
 
