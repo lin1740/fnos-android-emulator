@@ -8,7 +8,7 @@
 
 在飞牛 fnOS 上一键运行 Android 12 虚拟机，通过浏览器远程操控，支持 WebRTC 投屏、ADB 连接、APK 安装、文件管理等。
 
-基于 Android 容器（redroid）+ 宿主侧自研 fncast 投屏服务架构，适配飞牛统一网关；不依赖任何第三方投屏镜像或授权组件。
+基于 Android 容器（redroid）+ 宿主侧 fncast 投屏服务架构，适配飞牛统一网关；不依赖任何第三方投屏镜像或授权组件。
 <img width="1288" height="891" alt="firefox exe_20261128_173237" src="https://github.com/user-attachments/assets/04f97a04-5c0f-4567-aebe-8ec5c30f4f35" />
 
 ---
@@ -55,7 +55,7 @@
 - 浏览器远程操控（免客户端）：WebRTC（H.264/Opus），画面优先走 scrcpy 低延迟通道，异常自动回退 screenrecord
 - 飞牛统一网关适配：应用中心一键打开，自动注入登录态
 - ADB 调试（5556）、文件管理、终端访问、串口控制台（默认关闭）
-- 自研 fncast 投屏服务：不依赖第三方投屏 Agent，支持多设备统一管理
+-  fncast 投屏服务：不依赖第三方投屏 Agent，支持多设备统一管理
 
 **安装与运维**
 - 安装预检查：binder 驱动、内存（<1GB 阻断）、Docker、磁盘（<2GB 阻断）、GPU 能力，不通过给出明确原因
@@ -405,7 +405,7 @@ remote_port = 18445
 
 ## 默认账号
 
-自研 fncast 投屏服务默认登录账号：
+ fncast 投屏服务默认登录账号：
 
 | 项目 | 值 |
 |------|-----|
@@ -938,7 +938,7 @@ Android 系统服务这一行属**容器命名空间内**的进程，不是宿�
 ### 6. 付费说明
 
 - 本应用自身完全免费
-- 3.9.9 投屏服务为自研 fncast，不依赖任何第三方授权，无设备数量限制、无激活码
+- 3.9.9 投屏服务为 fncast，不依赖任何第三方授权，无设备数量限制、无激活码
 - 不包含任何付费功能
 
 ### 7. GMS（谷歌服务）合规说明
@@ -1571,7 +1571,7 @@ OpenGL ES 渲染：主流 ARM SoC（Mali/Adreno/VideoCore）与 x86 AMD/Intel �
 3. **飞牛 APP**：部分版本 WebView 对 WebRTC 支持有限，建议用手机浏览器
 4. **ARM 应用兼容性**：含反模拟器检测或复杂 JIT 的 ARM64 应用可能闪退（属翻译层能力边界）
 5. **redroid 特权模式**：安卓主容器需要 privileged（redroid 上游官方要求，非特权方案实测无法开机），但仅作用于容器内部，应用本体不申请宿主 root
-6. **投屏授权**：3.9.9 为自研 fncast，无第三方授权、无设备数量限制、无激活码
+6. **投屏授权**：3.9.9 为 fncast，无第三方授权、无设备数量限制、无激活码
 
 ---
 
@@ -1693,10 +1693,10 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o gat
   - libndk_translation（Google 官方 NDK 翻译层）：Google 专有组件，随 redroid 镜像内置，许可条款见 Google 相关协议
   - libhoudini（Intel 翻译层，v3.8.1+ 自动下载）：Intel 专有组件，从公开渠道下载，许可条款见 Intel 相关协议
 
-#### 2. fncast（自研投屏服务）
+#### 2. fncast（投屏服务）
 - 项目地址：https://github.com/lin1740/fnos-android-emulator
 - 作者：本项目（键盘敲粥香 / lin1740）
-- 许可证：[MIT License](https://opensource.org/licenses/MIT)（自研 Go 服务、前端页面与投屏控制逻辑）
+- 许可证：[MIT License](https://opensource.org/licenses/MIT)（ Go 服务、前端页面与投屏控制逻辑）
 - 主要直接依赖：
   - scrcpy（作者：Genymobile）：[Apache 2.0](https://github.com/Genymobile/scrcpy/blob/master/LICENSE)，项目地址：https://github.com/Genymobile/scrcpy
   - Pion WebRTC（作者：pion 组织）：[MIT](https://github.com/pion/webrtc/blob/master/LICENSE)，项目地址：https://github.com/pion/webrtc
@@ -1714,14 +1714,14 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o gat
 - 项目源码链接：见飞牛应用中心本应用详情页的「发布者」蓝色链接，或应用介绍中的项目链接
 - 说明：面板 UI、投屏页面与 fncast 服务均为本项目自行开发，不依赖任何第三方投屏 UI
 
-> **许可提示**：fncast 为项目自研组件，采用 MIT 许可证，不涉及上游商用授权；libndk_translation 和 libhoudini 为厂商专有组件，仅随镜像使用或自动下载，不进行再分发。
+> **许可提示**：仓库根目录的 Apache-2.0 许可证继续适用，带独立许可证的组件按各自条款处理。见 [第三方组件与分发说明](THIRD_PARTY_NOTICES.md)。
 
 ### 免责声明
 
 1. 本项目为非官方第三方应用，按"现状"（AS IS）提供，使用风险自负。
 2. 本项目仅用于学习和研究目的，不得用于任何违法用途。
 3. 使用本应用产生的任何数据丢失、系统故障、服务中断等问题，发布者不承担任何责任。
-4. 应用内集成的第三方组件（如 redroid、scrcpy 等）由各自作者维护，其功能、稳定性和合规性不受本项目控制；fncast 为本项目自研组件。
+4. 应用内集成的第三方组件（如 redroid、scrcpy 等）由各自作者维护，其功能、稳定性和合规性不受本项目控制；fncast 为本项目的投屏组件。
 5. 用户应自行备份重要数据，本应用不对容器内数据的安全性和完整性做出保证。
 6. 本应用本身不主动收集您的个人隐私数据，所有运行数据均存储在您的本地设备中。3.9.9 不包含任何第三方投屏授权校验或上游信令服务器，投屏连接只在您的 NAS 与浏览器之间建立。
 7. **关于 GMS（谷歌移动服务）**：GMS（Google Mobile Services）包括 Google Play 服务、Google Play 商店、Google 服务框架等组件，均为 Google LLC 的专有软件，受著作权法和相关国际条约保护。本应用安装包本身**不包含任何 GMS 二进制文件**，仅在用户主动选择"安装 GMS 服务"后，运行时从独立的 GMS 文件载体镜像中提取文件安装到安卓容器。用户选择安装 GMS 即表示您已阅读并理解：(1) GMS 的使用需遵守 Google 的相关服务条款和隐私政策；(2) 本项目未获得 Google 的官方授权或 MADA 认证，GMS 的分发和使用可能存在法律风险，仅限个人学习和研究用途；(3) GMS 安装后可能与部分应用或系统组件存在兼容性问题，由此导致的功能异常、数据丢失或系统不稳定，本项目不承担责任；(4) 如您用于商业用途或大规模分发，需自行获得 Google 的正式授权，否则可能面临法律风险。建议商业用户优先考虑 microG 等开源合规替代方案。
@@ -1731,8 +1731,8 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o gat
 1. **GPL-2.0 组件义务**：redroid-modules（内核模块）及容器内 Linux 内核相关代码遵循 GPL-2.0 许可证。本应用仅运行时从公开仓库拉取 redroid 镜像，不修改、不重分发其源码与二进制。在法律定性上属于“单纯聚合”，不构成衍生作品。 但用户若自行修改、重编译或再分发上述 GPL-2.0 组件，需严格遵守 GPL-2.0 的开源义务（包括公开修改后的源码、保留版权声明等）。
 2. **Apache 2.0 组件义务**：AOSP、scrcpy 等遵循 Apache 2.0 许可证的组件，再分发时须保留版权声明、许可证副本和 NOTICE 文件。
 3. **MIT / BSD 组件义务**：Pion WebRTC、Go 标准库等遵循 MIT 或 BSD 许可证的组件，再分发时须保留版权声明、许可证声明和免责声明。MIT/BSD 许可证较为宽松，允许修改、再分发和商用，但必须保留原始版权和许可声明。
-4. **专有组件**：libndk_translation（Google）、libhoudini（Intel）为厂商专有组件，本应用不进行再分发，仅随上游镜像使用或运行时自动下载；用户应遵守对应厂商的使用条款。
-5. **本项目代码**：打包脚本、配置与 fncast 自研服务以 MIT / Apache License 2.0 开放，可自由使用、修改和分发，须保留版权声明、许可证副本和 NOTICE 文件（如有），并声明对原文件的修改。
+4. **专有组件**：Google 翻译库、Intel Houdini 与 GMS 的分发状态见 [第三方组件与分发说明](THIRD_PARTY_NOTICES.md)。
+5. **本项目代码**：打包脚本、配置与 fncast 服务以 MIT / Apache License 2.0 开放，可自由使用、修改和分发，须保留版权声明、许可证副本和 NOTICE 文件（如有），并声明对原文件的修改。
 
 ### 其他说明
 
@@ -1761,6 +1761,6 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o gat
 - [redroid 项目] — Android in Docker
 - [scrcpy] — 视频采集与低延迟控制通道
 - [Pion WebRTC] — WebRTC 传输
-- fncast — 本项目自研投屏服务
+- fncast — 本项目投屏服务
 - 飞牛 fnOS 开发社区
 - QQ 用户「还得你老汪」— 提供 ARM 实机设备，支持双平台真机测试与适配验证
