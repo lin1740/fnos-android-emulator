@@ -85,6 +85,10 @@ mark_user_stop(){
 }
 clear_user_stop(){ rm -f "$USER_STOP" 2>/dev/null || true; }
 user_stopped(){
+    ### 3.9.9-r50：持久停用标记。用户点「停用」后即使重启 NAS 也不许自愈把容器拉回来
+    ### （.user_stopped 里的 boot_id 重启后会过期，靠它挡不住重启场景）。
+    ### 只有 cmd/main start（用户点启用）才清这个文件。
+    [ -f "$VAR_DIR/.app_disabled" ] && return 0
     [ -f "$USER_STOP" ] || return 1
     _us_saved=$(cat "$USER_STOP" 2>/dev/null | tr -d '\r\n')
     _us_now=$(boot_id)
@@ -97,6 +101,31 @@ user_stopped(){
 }
 
 mkdir -p "$VAR_DIR" 2>/dev/null || true
+
+### 3.9.9-r40：日志可写自愈 —— 必须先跑，否则整个看护起不来。
+### 2026-11-17 实测事故：var 下的 boot_guard.log 曾被非包用户身份（早期手工排障 /
+### 旧版本安装流程）创建为 644 且属主不是包用户。包用户启动时下面的
+###   nohup bash "$0" supervise >>"$LOG" 2>&1 &
+### 会因重定向打开失败而让子进程当场退出 —— 命令本身返回成功，脚本照旧打印
+### 「已启动」，宿主 ps 里却一个巡检进程都没有：看护彻底静默失效，
+### 之后所有自愈（卡启动、agent 断线、信令端口、临时容器清理）全部不生效。
+### 现在入口先确保可写；不可写就把旧文件改名让路（同目录删除/改名只需目录写权限，
+### 不需要文件属主），实在不行退化到 /tmp，绝不让日志权限挡住服务。
+ensure_log_writable(){
+    _d=$(dirname "$LOG")
+    mkdir -p "$_d" 2>/dev/null || true
+    if [ -e "$LOG" ] && [ ! -w "$LOG" ]; then
+        mv -f "$LOG" "$LOG.stale.$(date +%s)" 2>/dev/null || rm -f "$LOG" 2>/dev/null || true
+    fi
+    : >>"$LOG" 2>/dev/null || LOG="${TMPDIR:-/tmp}/androidemu_boot_guard_$(id -u).log"
+    : >>"$LOG" 2>/dev/null || true
+    ### PID 文件同理：不可写会导致「已在运行」判断失效，多实例互相抢巡检
+    if [ -e "$PIDFILE" ] && [ ! -w "$PIDFILE" ]; then
+        mv -f "$PIDFILE" "$PIDFILE.stale.$(date +%s)" 2>/dev/null || rm -f "$PIDFILE" 2>/dev/null || true
+    fi
+}
+ensure_log_writable
+
 log(){ echo "[$(date '+%F %T')] boot_guard: $*" >>"$LOG" 2>/dev/null || true; }
 
 running(){ [ "$(docker inspect -f '{{.State.Running}}' "$C" 2>/dev/null)" = "true" ]; }
@@ -338,6 +367,26 @@ pkg_files_fresh(){
 }
 
 once(){
+    ### 3.9.9-r53：画面服务 8443 不通时**先**做定点自愈，必须排在「升级/重装窗口」
+    ### 判断之前 —— 否则任何文件更新后的 5 分钟内它都被 return 掉，等于没有。
+    ### 2026-11-19 22:01 实测：飞牛自带 upnp_service 开机占了 127.0.0.1:50016/udp，
+    ### webrtc 要映射整段 50000-50029/udp → 整段绑定失败、容器停在 Created，
+    ### 8443 拒连，面板显示「画面服务未响应」。健康时这里只做一次 ss 查询就退出。
+    if [ -x "$APP_DIR/scripts/webrtc_heal.sh" ]; then
+        TRIM_APPDEST="$APP_DIR" TRIM_PKGVAR="$VAR_DIR" \
+            timeout 60 bash "$APP_DIR/scripts/webrtc_heal.sh" >>"$LOG" 2>&1 || true
+    fi
+
+    ### 3.9.9-r59：TURN 凭据一致性自愈。
+    ### 3.9.4 起口令是安装时随机生成的，而它出现在 coturn 配置、容器 env、前端注入、
+    ### agent 启动参数四处；任何一处还是历史默认值 cloudphone_secure_password，
+    ### 客户端连 TURN 就 401 → 中继不通 → 黑屏或「WebRTC 握手建连失败」。
+    ### 同网可直连时看不出来，所以历史上表现为「时好时坏」。这里每轮比对并就地修。
+    if [ -x "$APP_DIR/scripts/cred_guard.sh" ]; then
+        TRIM_APPDEST="$APP_DIR" TRIM_PKGVAR="$VAR_DIR" \
+            timeout 90 bash "$APP_DIR/scripts/cred_guard.sh" >>"$LOG" 2>&1 || true
+    fi
+
     ### 3.9.9-r14：清掉 redroid 镜像里被拉成常驻 root 的 bugreport 服务。
     ### AOSP 的 /system/etc/init/dumpstate.rc 里 dumpstate / dumpstatez / bugreportd
     ### 都是 disabled + oneshot（按需由 ctl.start 触发），但 redroid 镜像开机把它们
@@ -400,7 +449,36 @@ echo "$(getprop init.svc.dumpstate)/$(getprop init.svc.dumpstatez)/$(getprop ini
 
     ### 3.9.9：升级/重装窗口内不碰容器（原因见 pkg_files_fresh 注释）
     if pkg_files_fresh; then
-        log "应用文件最近 ${PKG_FRESH_WINDOW}s 内被替换（升级/重装窗口）→ 本轮跳过容器巡检"
+        log "应用文件最近 ${PKG_FRESH_WINDOW}s 内被替换（升级/重装窗口）→ 跳过容器重操作，仅做 agent 兜底"
+        ### 3.9.9-r42：原来这里直接 return，连 agent 兜底一起跳过了 —— 而安装/升级后
+        ### 的头几分钟恰恰是 agent 最容易没起来的时候（新装实测 22:05-22:08 期间设备
+        ### 一直离线，看护每轮只打印一行「跳过容器巡检」）。agent 部署只是往容器里推
+        ### 二进制并启动进程，不重建容器、不碰端口，在窗口内做是安全的，所以单独跑一次。
+        if running && booted && [ -f "$APP_DIR/scripts/agent_autodeploy.sh" ]; then
+            if bash "$APP_DIR/scripts/agent_autodeploy.sh" --needs-redeploy >/dev/null 2>&1; then
+                log "升级窗口内：agent 需要部署/重部署 → 后台执行"
+                ( TRIM_APPDEST="$APP_DIR" TRIM_PKGVAR="$VAR_DIR" \
+                  nohup bash "$APP_DIR/scripts/agent_autodeploy.sh" >>"$LOG" 2>&1 & ) 2>/dev/null || true
+            fi
+        fi
+        ### 3.9.9-r52：窗口内也必须把「只写文件 / 只打补丁」的几件事做掉，否则新装后
+        ### 头 5 分钟里开机自启 rc、agent 参数 conf、前端超时补丁都还不存在 ——
+        ### 用户装完立刻去连，必然又撞上 10 秒「推流超时」的老毛病。
+        ### 这四件事都幂等、都不改容器拓扑（inject/conf 只 docker cp，不重启）。
+        if [ -x "$APP_DIR/scripts/agent_boot_inject.sh" ]; then
+            ( TRIM_APPDEST="$APP_DIR" TRIM_PKGVAR="$VAR_DIR" \
+              nohup bash "$APP_DIR/scripts/agent_boot_inject.sh" >>"$LOG" 2>&1 & ) 2>/dev/null || true
+        fi
+        if [ -x "$APP_DIR/scripts/agent_conf_save.sh" ]; then
+            ( TRIM_PKGVAR="$VAR_DIR" nohup bash "$APP_DIR/scripts/agent_conf_save.sh" >>"$LOG" 2>&1 & ) 2>/dev/null || true
+        fi
+        ### 前端补丁会重启一次画面服务，所以要求 8443 已经在监听（说明 compose up 已完成），
+        ### 避免和安装期的容器创建抢。补丁已在位时脚本自身直接退出，不会重启。
+        if command -v ss >/dev/null 2>&1 && ss -tln 2>/dev/null | grep -q ":${WEB_PORT:-18445} " \
+           && [ -f "$APP_DIR/scripts/fix_frontend_timeout.sh" ]; then
+            ( TRIM_APPDEST="$APP_DIR" TRIM_PKGVAR="$VAR_DIR" \
+              nohup bash "$APP_DIR/scripts/fix_frontend_timeout.sh" >>"$LOG" 2>&1 & ) 2>/dev/null || true
+        fi
         return 0
     fi
     ### 3.9.8：每轮轻量补一次「容器内」DRI 节点放权（容器重启/重建会重置回宿主权限值）。
@@ -506,8 +584,53 @@ echo "$(getprop init.svc.dumpstate)/$(getprop init.svc.dumpstatez)/$(getprop ini
             _ag_age=$(docker exec -u 0 "$C" sh -c 'stat -c %Y /data/local/tmp/agent.log 2>/dev/null || echo 0' 2>/dev/null | tr -d '\r')
             case "$_ag_age" in ''|*[!0-9]*) _ag_age=0 ;; esac
             _ag_now=$(date +%s)
-            if [ "$_ag_age" -gt 0 ] && [ $((_ag_now - _ag_age)) -ge 300 ]; then
-                log "agent 进程在但日志 5 分钟无输出（疑似断线）→ 重启 agent 重新注册设备"
+            ### 3.9.9-r41：**只按日志静默判死会误杀**。agent 稳定空闲时（没人投屏）本来就不写
+            ### agent.log，实测每 5 分钟就被踢一次、重新注册 —— 用户看到的就是「设备在线/
+            ### 离线反复跳动」。这里补一条硬判据：容器 netns 里还有 ESTABLISHED 连接
+            ### （agent 的 wss 长连接 / TURN 中继）就认为在线，不重启；连接真断了才踢。
+            ### 3.9.9-r42：**上一版这条判据写错了** —— 用 `grep " 01$"` 匹配 /proc/net/tcp，
+            ### 而该表状态列后面还有 timeout/inode 等字段，行尾永远不是 " 01"，
+            ### 结果连接数恒为 0，等于没加这条判据，agent 照样每 5 分钟被踢。
+            ### 现在改用容器内 ss（实测可用）；探测失败时**不判死**，宁可不动作。
+            _ag_conn=$(docker exec -u 0 "$C" sh -c 'ss -tn state established 2>/dev/null | tail -n +2 | wc -l' 2>/dev/null | tr -dc '0-9')
+            if [ -z "$_ag_conn" ]; then
+                _ag_conn=$(docker exec -u 0 "$C" sh -c "awk 'NR>1 && \$4==\"01\"' /proc/net/tcp /proc/net/tcp6 2>/dev/null | wc -l" 2>/dev/null | tr -dc '0-9')
+            fi
+            ### 空值 = 两条探测都没成功 → 视为「不确定」，不触发重启
+            case "$_ag_conn" in ''|*[!0-9]*) _ag_conn=1 ;; esac
+            if [ "$_ag_age" -gt 0 ] && [ $((_ag_now - _ag_age)) -ge 300 ] && [ "$_ag_conn" -eq 0 ]; then
+                log "agent 进程在但日志 5 分钟无输出且无存活连接（疑似断线）→ 重启 agent 重新注册设备"
+                docker exec -u 0 "$C" sh -c 'pkill -f cloudphone-agent' >/dev/null 2>&1 || true
+                sleep 2
+                ( TRIM_APPDEST="$APP_DIR" TRIM_PKGVAR="$VAR_DIR" nohup bash "$APP_DIR/scripts/agent_autodeploy.sh" >>"$LOG" 2>&1 & ) 2>/dev/null || true
+            fi
+        fi
+
+        ### 3.9.9-r43：**视频采集通道卡死兜底**（2026-11-18 官方实测反馈的「一次都没连成功」）。
+        ### 上游 agent 0.4.4 的「客户端断开 → 停 scrcpy-server → 客户端再来 start_preview」
+        ### 这条路径有状态机问题：会一直回 preview-started-already-previewing /
+        ### no-control-conn，容器里没有负责采集的 CoreService/app_process，
+        ### 视频 UDS 反复 connection refused —— 表现就是黑屏、重试也收不到画面，
+        ### 只有重启 agent 才能回到可用状态。
+        ### 判据从严（3.9.9-r51 修正）：最近 200 行里 "Dial video UDS error" ≥ 8 条，
+        ### **且窗口内一次成功记录都没有**（视频通道连上 / 首帧 / 触摸通道）。
+        ### 2026-11-19 实锤误杀：用户刚结束一次会话，客户端断开后 scrcpy-server 正常收尾，
+        ### agent 继续打印 UDS refused；旧判据（20 行内 ≥3 条）当场判「卡死」把 agent 杀了，
+        ### 用户再连就是离线 —— 一晚反复好几次。窗口内有过成功记录 = 正常收尾，不动它。
+        ### 冷却 30 分钟，避免重启风暴。
+        _uds_stamp="$VAR_DIR/.agent_uds_restart"
+        _uds_last=0
+        [ -f "$_uds_stamp" ] && _uds_last=$(cat "$_uds_stamp" 2>/dev/null || echo 0)
+        case "$_uds_last" in ''|*[!0-9]*) _uds_last=0 ;; esac
+        if [ $(( $(date +%s) - _uds_last )) -ge 1800 ]; then
+            _uts=$(docker exec -u 0 "$C" sh -c 'tail -n 200 /data/local/tmp/agent.log 2>/dev/null' 2>/dev/null)
+            _ue=$(printf '%s\n' "$_uts" | grep -c "Dial video UDS error")
+            case "$_ue" in ''|*[!0-9]*) _ue=0 ;; esac
+            _uok=$(printf '%s\n' "$_uts" | grep -cE "Video channel connected|First video frame|Touch UDS channel connected")
+            case "$_uok" in ''|*[!0-9]*) _uok=0 ;; esac
+            if [ "$_ue" -ge 8 ] && [ "$_uok" -eq 0 ]; then
+                log "视频采集通道卡死（最近 200 行 UDS refused ×${_ue} 且期间无成功记录，上游 preview 状态机）→ 重启 agent"
+                echo "$(date +%s)" > "$_uds_stamp" 2>/dev/null || true
                 docker exec -u 0 "$C" sh -c 'pkill -f cloudphone-agent' >/dev/null 2>&1 || true
                 sleep 2
                 ( TRIM_APPDEST="$APP_DIR" TRIM_PKGVAR="$VAR_DIR" nohup bash "$APP_DIR/scripts/agent_autodeploy.sh" >>"$LOG" 2>&1 & ) 2>/dev/null || true
@@ -520,13 +643,17 @@ echo "$(getprop init.svc.dumpstate)/$(getprop init.svc.dumpstatez)/$(getprop ini
         ### 时也拉起 —— 实测「停用→启用」后 8443 一直不监听、画面打不开，就是这个场景。
         ### 3.9.9：端口取 ports.conf 的实际值（原来写死 8443，用户改了画面端口后这里
         ### 会一直误判「未监听」，进而白重启一次 webrtc）。
-        _wp=8443
+        _wp=${WEB_PORT:-18445}
         if [ -f "$VAR_DIR/ports.conf" ]; then
             _wpv=$(sed -n 's/^WEB_PORT=//p' "$VAR_DIR/ports.conf" 2>/dev/null | head -n1)
             case "$_wpv" in ''|*[!0-9]*) : ;; *) _wp="$_wpv" ;; esac
         fi
         if command -v ss >/dev/null 2>&1 && ! ss -tln 2>/dev/null | grep -q ":$_wp "; then
-            _wr_running=$(docker inspect -f '{{.State.Running}}' androidemu-webrtc 2>/dev/null | tr -d '\r\n')
+            ### 3.9.9：画面服务由容器改为宿主守护进程，状态改读 fncast.state
+            ### （字段与 docker 一一对应：running / started / stopped / exit），
+            ### 下方停用→启用时序、143 退出码等判据保持原样。
+            _wr_running=$(sed -n 's/^running=//p' "$VAR_DIR/fncast.state" 2>/dev/null | head -n1)
+            case "$_wr_running" in 1) _wr_running=true ;; *) _wr_running=false ;; esac
             _wm="$VAR_DIR/.webrtc_restarted_$(sed -n 's/^btime=//p' /proc/stat 2>/dev/null | head -1)"
             if [ "$_wr_running" = "true" ]; then
                 if [ ! -f "$_wm" ]; then
@@ -547,8 +674,8 @@ echo "$(getprop init.svc.dumpstate)/$(getprop init.svc.dumpstatez)/$(getprop ini
                             if [ $(( _bnow - _bs )) -lt 90 ]; then
                                 log "信令端口 $_wp 仍未监听 $(( _bnow - _bs ))s（观察窗口 90s）→ 继续观察"
                             else
-                                log "信令端口 $_wp 持续未监听 $(( _bnow - _bs ))s 且 webrtc 容器在运行 → 自动重启 webrtc 容器（本次开机限一次）"
-                                docker restart androidemu-webrtc >/dev/null 2>&1 || true
+                                log "信令端口 $_wp 持续未监听 $(( _bnow - _bs ))s 且画面服务在运行 → 重启画面服务（本次开机限一次）"
+                                bash "$APP_DIR/scripts/fncast_daemon.sh" restart >/dev/null 2>&1 || true
                                 mkdir -p "$VAR_DIR" && touch "$_wm" 2>/dev/null
                                 rm -f "$_bdown" 2>/dev/null || true
                             fi
@@ -561,7 +688,11 @@ echo "$(getprop init.svc.dumpstate)/$(getprop init.svc.dumpstatez)/$(getprop ini
                 ### 表现为「停用无效 / 容器反复重建」。因此加一道时间闸：webrtc 刚刚
                 ### 退出（<180 秒）时一律不干预，交给停用流程走完；真正需要自救的场景
                 ### （webrtc 长时间停着而安卓一直正常运行）仍然会命中。
-                _wr_fin=$(docker inspect -f '{{.State.FinishedAt}}' androidemu-webrtc 2>/dev/null | tr -d '\r\n')
+                _wr_fin=$(sed -n 's/^stopped=//p' "$VAR_DIR/fncast.state" 2>/dev/null | head -n1)
+                case "$_wr_fin" in
+                    ''|0|*[!0-9]*) _wr_fin="0001-01-01T00:00:00Z" ;;
+                    *) _wr_fin=$(date -d "@$_wr_fin" -Iseconds 2>/dev/null) || _wr_fin="0001-01-01T00:00:00Z" ;;
+                esac
                 _wr_age=999999
                 if [ -n "$_wr_fin" ] && [ "$_wr_fin" != "0001-01-01T00:00:00Z" ]; then
                     _wr_ts=$(date -d "$_wr_fin" +%s 2>/dev/null || echo 0)
@@ -574,14 +705,39 @@ echo "$(getprop init.svc.dumpstate)/$(getprop init.svc.dumpstatez)/$(getprop ini
                 ### 靠原来的「180 秒时间闸」不够 —— 21:15:04（208 秒后）本规则把
                 ### webrtc 又拉起来了，用户看到「停用了但画面服务自己回来了」。
                 ### 因此这里改成：只要退出码是 143，无论过多久都不拉起。
-                _wr_exit=$(docker inspect -f '{{.State.ExitCode}}' androidemu-webrtc 2>/dev/null | tr -d '\r\n')
-                if [ "$_wr_exit" = "143" ]; then
-                    log "webrtc 是收到停止信号退出的（exit 143，用户停用中）→ 不自动拉起"
+                _wr_exit=$(sed -n 's/^exit=//p' "$VAR_DIR/fncast.state" 2>/dev/null | head -n1)
+                ### 3.9.9-r49：**先看安卓容器有没有在 webrtc 停止之后重新启动**。
+                ### 实测 2026-11-19 06:34（用户停用→启用后截图）：webrtc Exited(143)、安卓 Up，
+                ### 8443 一直 000。原因是下面 r27 那条「143 就永不拉起」只看 webrtc 自己，
+                ### 没看安卓 —— 启用后安卓明明在跑，webrtc 却因为上次停用的 143 永远不回来。
+                ### 判据改成比较时间：安卓的 StartedAt 晚于 webrtc 的 FinishedAt，
+                ### 就说明「停用之后用户又启用了」，必须拉起；
+                ### 反之（安卓比 webrtc 早启动）是停用流程的中间态，继续不动。
+                _a_run=$(docker inspect -f '{{.State.Running}}' androidemu-android 2>/dev/null | tr -d '\r\n')
+                _a_st=$(docker inspect -f '{{.State.StartedAt}}' androidemu-android 2>/dev/null | tr -d '\r\n')
+                _a_ts=0
+                if [ -n "$_a_st" ] && [ "$_a_st" != "0001-01-01T00:00:00Z" ]; then
+                    _a_ts=$(date -d "$_a_st" +%s 2>/dev/null || echo 0)
+                fi
+                _w_ts=0
+                if [ -n "$_wr_fin" ] && [ "$_wr_fin" != "0001-01-01T00:00:00Z" ]; then
+                    _w_ts=$(date -d "$_wr_fin" +%s 2>/dev/null || echo 0)
+                fi
+                case "$_a_ts" in ''|*[!0-9]*) _a_ts=0 ;; esac
+                case "$_w_ts" in ''|*[!0-9]*) _w_ts=0 ;; esac
+                if [ "$_a_run" != "true" ]; then
+                    log "安卓容器未运行（用户停用中）→ 不拉起画面服务"
+                elif [ "$_a_ts" -gt 0 ] && [ "$_w_ts" -gt 0 ] && [ "$_a_ts" -gt "$_w_ts" ]; then
+                    log "安卓容器在画面服务停止之后重新启动（用户已重新启用）→ 拉起画面服务"
+                    bash "$APP_DIR/scripts/fncast_daemon.sh" start >/dev/null 2>&1 || true
+                    mkdir -p "$VAR_DIR" && touch "$_wm" 2>/dev/null
+                elif [ "$_wr_exit" = "143" ]; then
+                    log "webrtc 是收到停止信号退出的（exit 143，停用流程中且安卓未重启）→ 不自动拉起"
                 elif [ "$_wr_age" -lt 180 ]; then
                     log "webrtc 刚退出 ${_wr_age}s（疑似用户停用中）→ 本轮不自动拉起"
                 else
-                    log "webrtc 容器已停止而安卓容器在运行 → 自动启动（本次开机限一次）"
-                    docker start androidemu-webrtc >/dev/null 2>&1 || true
+                    log "画面服务已停止而安卓容器在运行 → 自动启动（本次开机限一次）"
+                    bash "$APP_DIR/scripts/fncast_daemon.sh" start >/dev/null 2>&1 || true
                     mkdir -p "$VAR_DIR" && touch "$_wm" 2>/dev/null
                 fi
             fi
@@ -629,10 +785,15 @@ echo "$(getprop init.svc.dumpstate)/$(getprop init.svc.dumpstatez)/$(getprop ini
         ### 新挂载行才重建一次 redroid 容器（数据卷为 external 卷，重建不动
         ### 数据；与 harden_system 的既有重启语义一致）。
         if [ -f "$APP_DIR/scripts/apply_rebrand.sh" ]; then
-            _rb_before=$(grep -c "/props.*build\.prop" "$COMPOSE" 2>/dev/null || echo 0)
+            # 不能写 "grep -c ... || echo 0"：grep -c 没匹配时会输出一行 "0" 且退出码非 0，
+            # 再走 || echo 0 就变成两行 "0\n0"，后面 [ ] 的整数比较会直接报错，
+            # 结果是「身份伪装缺失也不补」。直接取 grep 的输出即可（它本来就打 0）。
+            _rb_before=$(grep -c "/props.*build\.prop" "$COMPOSE" 2>/dev/null)
+            _rb_before=${_rb_before:-0}
             if [ ! -s "$VAR_DIR/props/system/build.prop" ] || [ "${_rb_before:-0}" = "0" ]; then
                 TRIM_PKGVAR="$VAR_DIR" TRIM_PKGAPPDIR="$APP_DIR" bash "$APP_DIR/scripts/apply_rebrand.sh" >>"$LOG" 2>&1 || true
-                _rb_after=$(grep -c "/props.*build\.prop" "$COMPOSE" 2>/dev/null || echo 0)
+                _rb_after=$(grep -c "/props.*build\.prop" "$COMPOSE" 2>/dev/null)
+                _rb_after=${_rb_after:-0}
                 if [ "${_rb_after:-0}" -gt "${_rb_before:-0}" ]; then
                     ( cd "$APP_DIR/docker" 2>/dev/null && docker compose -p androidemu up -d --force-recreate redroid ) >>"$LOG" 2>&1 || true
                     log "身份伪装缺失已补：props 重建 + compose 挂载注入 → 重建 redroid 容器（一次性，数据卷不动，约 1~3 分钟后开机）"
@@ -655,7 +816,12 @@ echo "$(getprop init.svc.dumpstate)/$(getprop init.svc.dumpstatez)/$(getprop ini
         ###   ② 已启用但容器重建导致注入丢失/属性被重置 → repair
         ### 脚本内部有前置检测与失败自动回退；未启用时直接退出，无副作用。
         ### 每 300 秒最多跑一次，避免打断巡检节奏。
-        if [ -f "$APP_DIR/scripts/hwenc_ctl.sh" ]; then
+        ### 2026-11-28 硬件视频编码自动启用【整体停用】：
+        ### vaapi C2 HAL 在无 VAAPI 环境下链接失败（缺 android.hardware.media.c2@1.0.so），
+        ### 却占据 media.c2 default 注册位，导致 MediaCodec 永远等不到 codec store，
+        ### scrcpy 编码器卡死 → 采集黑屏（今晨全量复现）。恢复自动启用前必须先修好
+        ### hwenc_ctl.sh enable 的启动校验（须校验 init rc 方式拉起成功）。
+        if false; then
             _hw_state="$(cat "$VAR_DIR/hwenc.status" 2>/dev/null || echo none)"
             _hw_last="$(cat "$VAR_DIR/hwenc.last_run" 2>/dev/null || echo 0)"
             _hw_now="$(date +%s)"
@@ -684,6 +850,12 @@ echo "$(getprop init.svc.dumpstate)/$(getprop init.svc.dumpstatez)/$(getprop ini
     ### 3.9.1 热修：禁用面板版本检查弹窗（更新由应用发版统一管理）
         if [ -f "$APP_DIR/scripts/disable_update_popup.sh" ]; then
             TRIM_PKGVAR="$VAR_DIR" bash "$APP_DIR/scripts/disable_update_popup.sh" >>"$LOG" 2>&1 || true
+        fi
+        ### 3.9.9-r50：前端「等待推流」超时是写死的 10 秒（bundle 里 const w=1e4），
+        ### 而静止画面下 agent 只在整分钟出帧，实测首帧 7~50 秒 → 必然误报「连接失败」。
+        ### 这里补丁成 70 秒；容器重建后 overlay 会回退，所以每轮巡检都兜一次（脚本自身幂等）。
+        if [ -f "$APP_DIR/scripts/fix_frontend_timeout.sh" ]; then
+            TRIM_PKGVAR="$VAR_DIR" bash "$APP_DIR/scripts/fix_frontend_timeout.sh" >>"$LOG" 2>&1 || true
         fi
 
         ### 3.9.2：桌面图标自动补齐 —— 面板/adb 安装的第三方应用不会自动上桌面
@@ -725,6 +897,40 @@ echo "$(getprop init.svc.dumpstate)/$(getprop init.svc.dumpstatez)/$(getprop ini
         if [ "$(docker exec "$C" sh -c 'getprop init.svc.adbd' 2>/dev/null | tr -d '\r\n')" != "running" ]; then
             docker exec -u 0 "$C" sh -c 'setprop service.adb.tcp.port 5555; start adbd' >/dev/null 2>&1 || true
             log "adbd 未运行 → 已尝试拉起（ADB 直连 5555）"
+        fi
+
+        ### 3.9.9-r48：cgroups.json 必须每轮校验一次。
+        ### 容器被重建（停用启用自愈、崩溃自愈、升级）后 overlay 是全新的，
+        ### 之前注入的精简版会丢 → 内核又开始打 `cgroup: Unknown subsys name 'memory'`。
+        ### 脚本自身幂等（内容一致直接退出、不重启），同一容器 10 分钟冷却。
+        if [ -x "$APP_DIR/scripts/fix_cgroups_json.sh" ]; then
+            ( TRIM_APPDEST="$APP_DIR" TRIM_PKGVAR="$VAR_DIR" \
+              nohup bash "$APP_DIR/scripts/fix_cgroups_json.sh" >>"$LOG" 2>&1 & ) 2>/dev/null || true
+        fi
+        ### 3.9.9-r49：把运行中的 agent 参数落成容器自启用的 conf，再校验容器开机自启。
+        ### 参数直接从 /proc/<pid>/cmdline 取（不另外拼一遍），conf 有变化才写。
+        if [ -x "$APP_DIR/scripts/agent_conf_save.sh" ]; then
+            ( TRIM_PKGVAR="$VAR_DIR" nohup bash "$APP_DIR/scripts/agent_conf_save.sh" >>"$LOG" 2>&1 & ) 2>/dev/null || true
+        fi
+        ### 3.9.9-r49：容器自身的开机自启也得每轮校验一次。
+        ### 容器被重建后 overlay 是全新的，/vendor/etc/init 里那条 rc 会丢 —— 丢了以后
+        ### 「NAS 重启 → 飞牛不调 status → 宿主没人部署 agent → 设备一直离线」就会复现。
+        ### 脚本幂等（rc 已在且 init 已加载就直接退出、不重启），同一容器最多重启 2 次。
+        if [ -x "$APP_DIR/scripts/agent_boot_inject.sh" ]; then
+            ( TRIM_APPDEST="$APP_DIR" TRIM_PKGVAR="$VAR_DIR" \
+              nohup bash "$APP_DIR/scripts/agent_boot_inject.sh" >>"$LOG" 2>&1 & ) 2>/dev/null || true
+        fi
+        ### 3.9.9-r46：画面巡检守护（webrtc_watchdog）缺失时补起。
+        ### 背景（2026-11-18 实测）：它此前只由 start_pull_bg / upgrade_callback 拉起，
+        ### 而飞牛「停用→启用」只做 compose start，不调 start —— 停用一次后它就再也不回来。
+        ### 历史上还是以 root 身份启动的（宿主进程表里留 root 常驻），现在脚本内已加
+        ### setpriv 降权；看护本身跑在包用户身份，这里直接以当前身份起。
+        ### 判活只比对 "scripts/<脚本名> supervise"：同一目录有 /vol1/@appcenter/androidemu
+        ### 与 /var/apps/androidemu/target 两个等价路径，带全路径会漏判并每轮重复拉起。
+        ### （ADB 转发守护的补起在下面的服务自检里已有，不在这里重复。）
+        if [ -z "$(ps -eo args 2>/dev/null | grep -F 'scripts/webrtc_watchdog.sh supervise' | grep -v grep | head -1)" ]; then
+            ( TRIM_APPDEST="$APP_DIR" TRIM_PKGVAR="$VAR_DIR" nohup bash "$APP_DIR/scripts/webrtc_watchdog.sh" start >>"$LOG" 2>&1 & ) 2>/dev/null || true
+            log "画面巡检守护缺失 → 已按当前身份补起（$(id -un 2>/dev/null)）"
         fi
 
         # 健康时不写诊断文件，避免覆盖上一次的故障证据；只在文件不存在时留一份基线
@@ -909,18 +1115,13 @@ ensure_helpers(){
     ### 实测表现为「停用不彻底 + 容器反复重建」。这里用安卓容器是否 running 作为判据。
     ### 3.9.9：升级/重装窗口内不补建（这里的 compose up 正是升级撞车的直接来源，
     ### 见 pkg_files_fresh 注释）。窗口外行为不变。
-    if pkg_files_fresh; then
-        log "升级/重装窗口：跳过画面服务容器补建"
-    elif docker inspect -f '{{.State.Running}}' "$C" 2>/dev/null | grep -q true; then
-        if ! docker inspect "$C_WEB" >/dev/null 2>&1; then
-            log "画面服务容器缺失 → 按 compose 补建"
-            ( cd "$APP_DIR/docker" 2>/dev/null && docker compose -p androidemu up -d webrtc ) \
-                >>"$VAR_DIR/docker_up_retry.log" 2>&1 || true
-            if docker inspect "$C_WEB" >/dev/null 2>&1; then
-                log "画面服务容器已补建"
-            else
-                log "画面服务补建失败（详情见 $VAR_DIR/docker_up_retry.log）"
-            fi
+    ### 3.9.9：画面服务已改为宿主机内置投屏进程，没有容器可补建。
+    ### 这里改成「进程保活」：安卓在跑而投屏进程不在就拉起（幂等，已在跑直接返回）。
+    ### 保留「安卓在跑」这个前提，避免用户点停用时把服务又拉回来。
+    if docker inspect -f '{{.State.Running}}' "$C" 2>/dev/null | grep -q true; then
+        if ! bash "$APP_DIR/scripts/fncast_daemon.sh" status 2>/dev/null | grep -q running; then
+            log "画面服务进程不在 → 拉起内置投屏进程"
+            bash "$APP_DIR/scripts/fncast_daemon.sh" start >>"$VAR_DIR/fncast.log" 2>&1 || true
         fi
     fi
     ### 3.9.7：网关巡检每轮都做（原被 300 秒节流挡住，网关一挂最长 5 分钟
@@ -1022,7 +1223,7 @@ write_health() {
         echo "安卓 boot   : $(docker exec -u 0 "$C" sh -c 'getprop sys.boot_completed' 2>/dev/null | tr -d '\r\n')"
         echo "网关进程    : $(ps -eo pid,args 2>/dev/null | grep -F "$APP_DIR/server/gateway" | grep -E 'gateway(_amd64|_arm64) (supervise|serve)' | grep -v grep | awk '{print $1}' | head -1)"
         echo "网关入口    : $([ -S "$APP_DIR/app.sock" ] && echo 'app.sock 存在' || echo 'app.sock 缺失')"
-        echo "画面端口    : $(ss -lnt 2>/dev/null | grep -cE ':(8443|8444|8445)\b') 个监听"
+        echo "画面端口    : $(ss -lnt 2>/dev/null | grep -cE ':(${WEB_PORT:-18445})\b') 个监听"
         echo "agent 进程  : $(docker exec -u 0 "$C" sh -c 'pidof cloudphone-agent' 2>/dev/null | tr -d '\r\n')"
         echo "投屏核心    : $(docker exec -u 0 "$C" sh -c 'stat -c "mode=%a uid=%u" /data/local/tmp/app_process 2>/dev/null' 2>/dev/null | tr -d '\r\n')"
         echo "媒体注入    : $(docker exec -u 0 "$C" sh -c 'grep -c "c2.hardware" /vendor/etc/media_codecs.xml 2>/dev/null' 2>/dev/null | tr -d '\r\n') 条 c2.hardware（0=走软件编码，正常）"
@@ -1049,7 +1250,13 @@ kill_gateway(){
 }
 
 supervise_loop(){
-    log "开机守护启动（pid=$$，每 ${INTERVAL}s 巡检，卡住阈值 ${STUCK_SECS}s）"    _down_max="${BG_DOWN_SECS:-300}"
+    ### 3.9.9-r41：这一行原来把赋值写在了 log 的同一行
+    ###   log "……"    _down_max="${BG_DOWN_SECS:-300}"
+    ### bash 把它当成 log 的第二个参数（日志尾巴上那个 _down_max=300 就是证据），
+    ### 变量本身从未赋值；后面 [ "$_down_secs" -ge "$_down_max" ] 于是恒报
+    ### "integer expression expected"，容器长期停着时该走下休眠清理的分支永远不生效。
+    _down_max="${BG_DOWN_SECS:-300}"
+    log "开机守护启动（pid=$$，每 ${INTERVAL}s 巡检，卡住阈值 ${STUCK_SECS}s，停止休眠阈值 ${_down_max}s）"
     _dormant=0
     while :; do
         ### 3.9.9：局域网地址漂移自愈（实测 2026-11-14，群友多网卡机器）。
@@ -1085,7 +1292,20 @@ supervise_loop(){
         ### 一旦被拉起就会抢 8443 与 agent 连接（官方与群友都截过图反馈）。
         ### 放在循环最前面：无论孤儿由哪条路径（安装/启用/守护自愈）产生，一分钟内必被清掉。
         for _orph in $(docker ps -a --format '{{.Names}}' 2>/dev/null | grep -E '^[0-9a-f]{12}_androidemu-' || true); do
-            docker rm -f "$_orph" >/dev/null 2>&1 && log "清理 compose 临时容器：$_orph"
+            ### 3.9.9-r44：**刚创建不到 120 秒的不动**。compose 重建容器时会把旧容器
+            ### 临时改名成 <12位hex>_androidemu-xxx 再删，看护如果抢先 rm，compose 就会报
+            ###   Error response from daemon: No such container: <hash>_androidemu-android
+            ### 重建直接中断、只能重来（2026-11-18 复现两次，官方用户也可能撞上）。
+            ### 真残留是「重建结束后仍停在 Created」的，等 120 秒再清完全来得及。
+            _ots=$(docker inspect -f '{{.Created}}' "$_orph" 2>/dev/null)
+            _oage=0
+            if [ -n "$_ots" ]; then
+                _osec=$(date -d "$_ots" +%s 2>/dev/null || echo 0)
+                case "$_osec" in ''|*[!0-9]*) _osec=0 ;; esac
+                [ "$_osec" -gt 0 ] && _oage=$(( $(date +%s) - _osec ))
+            fi
+            [ "$_oage" -lt 120 ] && continue
+            docker rm -f "$_orph" >/dev/null 2>&1 && log "清理 compose 临时容器：$_orph（已存在 ${_oage}s）"
         done
         _up=0
         if _container_up; then
@@ -1160,11 +1380,27 @@ case "${1:-}" in
             PIDFILE="/tmp/androidemu_boot_guard.$(id -u).pid"
         fi
         if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null; then
-            echo "boot_guard: 已在运行（pid $(cat "$PIDFILE")）"; exit 0
+            ### 3.9.9-r40：只 kill -0 不够 —— pid 被复用 / 进程已成僵尸时同样返回真，
+            ### 会让 start 误判「已在运行」而直接退出，结果一个巡检进程都没有。
+            ### 这里再确认一次「该 pid 的命令行确实是本脚本的 supervise」。
+            _oldpid=$(cat "$PIDFILE" 2>/dev/null)
+            if tr '\0' ' ' < "/proc/$_oldpid/cmdline" 2>/dev/null | grep -q "boot_guard.sh supervise"; then
+                echo "boot_guard: 已在运行（pid $_oldpid）"; exit 0
+            fi
         fi
+        ensure_log_writable
         nohup bash "$0" supervise >>"$LOG" 2>&1 &
-        echo $! > "$PIDFILE" 2>/dev/null || true
-        echo "boot_guard: 已启动（pid $!）"
+        _bgpid=$!
+        echo "$_bgpid" > "$PIDFILE" 2>/dev/null || true
+        ### 3.9.9-r40：确认真起来了再报成功。历史上这里只打印「已启动」，
+        ### 而 supervise 早已因重定向失败当场退出，用户与日志都看不出异常。
+        sleep 1
+        if tr '\0' ' ' < "/proc/$_bgpid/cmdline" 2>/dev/null | grep -q "boot_guard.sh supervise"; then
+            echo "boot_guard: 已启动（pid $_bgpid）"
+        else
+            echo "boot_guard: 启动失败（巡检进程未存活，日志 $LOG）"
+            exit 1
+        fi
         ;;
     stop)
         if [ -f "$PIDFILE" ]; then kill "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null || true; fi
@@ -1184,6 +1420,36 @@ case "${1:-}" in
         echo "--- 日志尾部 ---"; tail -8 "$LOG" 2>/dev/null || echo "(无)"
         ;;
     supervise)
+        ### 3.9.9-r41：身份自纠 —— 任何路径起的看护都收敛到包用户。
+        ### 2026-11-17 实测：飞牛轮询 cmd/main status 的身份是 root，status 是唯一能补起
+        ### 看护的入口，于是 boot_guard 成了宿主 root 常驻（pid/log/lock 全变 root 所有）；
+        ### 下一次以包用户运行的流程又写不进这些文件 → 看护再次静默失效，循环往复。
+        ### 审核口径只允许「后端按需 root」，这里既然包用户就能干（docker 组），
+        ### 就在拿锁之前直接 exec 降权，宿主不再留 root 常驻。
+        ### BG_NO_DEMOTE=1 可关闭（排障用）。
+        if [ "$(id -u 2>/dev/null)" = "0" ] && [ "${BG_NO_DEMOTE:-0}" != "1" ] \
+           && id "$PKG_USER" >/dev/null 2>&1; then
+            _ru="${RUNUSER_BIN:-}"
+            if [ -z "$_ru" ]; then
+                for _r in /usr/sbin/runuser /sbin/runuser /usr/bin/runuser /bin/runuser; do
+                    [ -x "$_r" ] && { _ru="$_r"; break; }
+                done
+            fi
+            if [ -n "$_ru" ]; then
+                ### 3.9.9-r45：**优先用 setpriv，不用 runuser**。
+                ### runuser 是 fork + waitpid 的实现：降权后的 bash 是它的子进程，而它自己
+                ### 以 root 常驻在宿主进程表里 —— 审核一眼就能看到
+                ###   root  runuser -u docker-androidemu -- bash .../boot_guard.sh supervise
+                ### 这就是「宿主留 root 常驻」，实测一台机上同时有 3 个这样的父进程。
+                ### setpriv 是直接 exec，不产生常驻父进程，进程表里只有包用户的巡检进程。
+                _uid=$(id -u "$PKG_USER" 2>/dev/null)
+                _gid=$(id -g "$PKG_USER" 2>/dev/null)
+                if [ -n "$_uid" ] && [ -n "$_gid" ] && command -v setpriv >/dev/null 2>&1; then
+                    exec setpriv --reuid="$_uid" --regid="$_gid" --init-groups -- bash "$0" supervise
+                fi
+                exec "$_ru" -u "$PKG_USER" -- bash "$0" supervise
+            fi
+        fi
         ### 3.9.2：真正的单实例锁。PID 文件在并发启动时会被互相覆盖，
         ### 实测升级后会同时跑起两个守护，各自触发 harden_system 重启容器。
         if command -v flock >/dev/null 2>&1; then

@@ -84,6 +84,46 @@ fi
 pkill -f "pull_image.sh" 2>/dev/null || true
 pkill -f "redroid/redroid" 2>/dev/null || true
 pkill -f "scrcpy-over-webrtc" 2>/dev/null || true
+### 3.9.9：内置投屏进程不在 compose 里，卸载必须单独停，否则留一个监听 WEB_PORT 的孤儿进程
+if [ -f "${TRIM_APPDEST}/scripts/fncast_daemon.sh" ]; then
+    TRIM_PKGVAR="$VAR_DIR" TRIM_APPDEST="$TRIM_APPDEST" TRIM_PKGDEST="$TRIM_APPDEST" \
+        bash "${TRIM_APPDEST}/scripts/fncast_daemon.sh" stop >/dev/null 2>&1 || true
+fi
+### 【3.9.9-r62 修复】上面的 stop 只按 pid 文件取进程号，pid 文件丢失/内容不对时会漏杀。
+### 【3.9.9-r63 修复】早期版本以 root 拉起过 fncast，包用户 pkill 不掉 →
+### 卸载后孤儿进程继续监听画面端口，重装必被端口预检拦下。
+### 这里优先用免密 sudo 升级权限，并把 avd / audiod 一并清掉。
+_sudo=""
+if [ "$(id -u)" != "0" ] && command -v sudo >/dev/null 2>&1; then
+    sudo -n true >/dev/null 2>&1 && _sudo="sudo -n"
+fi
+for _p in 'fncast_daemon\.sh' 'fncast_amd64' 'fncast_arm64' \
+          'fncastavd_amd64' 'fncastavd_arm64' \
+          'fncastaudiod_amd64' 'fncastaudiod_arm64'; do
+    pkill -f "$_p" >/dev/null 2>&1 || true
+    [ -n "$_sudo" ] && $_sudo pkill -f "$_p" >/dev/null 2>&1 || true
+done
+sleep 1
+for _p in 'fncast_amd64' 'fncast_arm64' 'fncastavd_amd64' 'fncastavd_arm64' 'fncastaudiod_amd64'; do
+    pkill -9 -f "$_p" >/dev/null 2>&1 || true
+    [ -n "$_sudo" ] && $_sudo pkill -9 -f "$_p" >/dev/null 2>&1 || true
+done
+if pgrep -f 'fncast_amd64|fncast_arm64|fncastavd_' >/dev/null 2>&1; then
+    echo "[$(date '+%F %T')] 警告：卸载后仍有 fncast 进程存活（属于 root 实例），请在终端执行 sudo pkill -9 -f fncast"
+fi
+### 卸载清场：专用 adb 钥匙、avd 启动脚本、运行态文件（不留任何残留）
+rm -f "$VAR_DIR/fncast_adbkey" "$VAR_DIR/fncast_adbkey.pub" "$VAR_DIR/.avd_run.sh" \
+      "$VAR_DIR/fncast.pid" "$VAR_DIR/fncast.state" "$VAR_DIR/scrcpy_dump.h264" 2>/dev/null || true
+### 如果 adb 是安装期由本应用自动装的（有标记），卸载时一并卸掉，避免占着别人的环境；
+### 用户自己装的 adb 不动（没有标记就不碰）。
+if [ -f "$VAR_DIR/.adb_installed_by_us" ]; then
+    if command -v apt-get >/dev/null 2>&1; then
+        [ -n "$_sudo" ] && $_sudo apt-get remove -y --purge android-tools-adb >/dev/null 2>&1 || true
+    fi
+    rm -f "$VAR_DIR/.adb_installed_by_us" 2>/dev/null || true
+    echo "[$(date '+%F %T')] 已卸载本应用自动安装的 adb"
+fi
+pkill -f "python3 .*androidemu.*/scripts/cast_server.py" 2>/dev/null || true
 rm -f "$VAR_DIR/pull.pid" "$VAR_DIR/pull.log" "$VAR_DIR/pull-progress.log" "$VAR_DIR/eta.state" 2>/dev/null || true
 
 ### 3.9.9-r28：先注销 systemd 服务，否则卸载后它会把看护一直拉起来（残留进程 + 重启后复活）。
@@ -356,6 +396,32 @@ else
         find "$_mp/app" -type f \( -name '*.apk' -o -name '*.so' \) -exec chmod 0644 {} + 2>/dev/null
         rm -rf "$_mp"/app/vmdl*.tmp 2>/dev/null
         echo "[$(date '+%F %T')] 已清理桌面图标缓存并修正 APK 权限（应用数据与账号保留）"
+        ### 3.9.9-r46：保留数据 ≠ 保留旧实例（用户 2026-11-18 明确要求）。
+        ### 主要清理在 uninstall_init 里完成（那时容器还在，用容器内身份删 /data/local/tmp；
+        ### 那里属主是容器内 shell、目录权限 771，包用户在宿主侧 rm 会被静默拒绝）。
+        ### 这里只做兜底：万一 init 阶段容器不可用，还有机会补一刀。
+        _AE_LT="$_mp/local/tmp"
+        if [ -d "$_AE_LT" ]; then
+            _AE_N=0
+            for _AE_F in cloudphone-agent libsys_core.so agent.log .bg_dexopt_queued app_process; do
+                if [ -e "$_AE_LT/$_AE_F" ]; then
+                    rm -rf "$_AE_LT/$_AE_F" 2>/dev/null && _AE_N=$((_AE_N + 1))
+                fi
+            done
+            if [ "$_AE_N" -gt 0 ]; then
+                echo "[$(date '+%F %T')] 已清理旧 agent 实例文件 ${_AE_N} 项（安卓应用与账号数据保留）"
+            elif [ -n "$(ls -A "$_AE_LT" 2>/dev/null)" ]; then
+                echo "[$(date '+%F %T')] 提示：/data/local/tmp 仍有残留（属主为容器内系统身份，应用无权删除），重装后会由包内重新部署覆盖"
+            fi
+        fi
+        ### 穿云投屏的实例运行态：设备注册记录/遥测会让面板先显示旧设备离线，
+        ### 同样属于「重装后可再生」。登录凭据（tokens/users）、实例密钥
+        ### （secret.key / instance_id.txt）、快照与下载目录一律保留。
+        _AE_WD="${TRIM_PKGVAR:-/var/apps/androidemu/var}/vol-data/webrtc-data"
+        if [ -d "$_AE_WD" ]; then
+            rm -f "$_AE_WD/devices.json" "$_AE_WD/device_tags.json" "$_AE_WD/telemetry_stats.json" 2>/dev/null
+            echo "[$(date '+%F %T')] 已清理穿云投屏设备注册记录（登录凭据与快照保留）"
+        fi
     fi
 fi
 

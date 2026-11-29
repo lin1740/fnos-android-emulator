@@ -133,6 +133,16 @@ if [ ! -e "${ASSETS}/agent" ]; then
 fi
 
 INDEX_HTML="${ASSETS}/index.html"
+
+### 3.9.9-r61：默认界面语言。
+### 前端逻辑是 localStorage 的 cloudphone_locale 优先，其次 navigator.language（zh 开头才走
+### 中文，否则 en-US）。英文系统的浏览器首次进来就是整片英文界面（实测 2026-11-20）。
+### 这里在 SPA 脚本之前写一次默认值：只在用户从未选择过语言时生效，选过的尊重用户选择。
+if [ -f "$INDEX_HTML" ] && ! grep -q "androidemu-locale-default" "$INDEX_HTML" 2>/dev/null; then
+    sed -i 's|<head>|<head><script id="androidemu-locale-default">try{if(!localStorage.getItem("cloudphone_locale")){localStorage.setItem("cloudphone_locale","zh-CN")}}catch(e){}</script>|' "$INDEX_HTML" 2>/dev/null \
+        && echo "已注入默认语言（中文，用户手动切换过的保持不变）" || true
+fi
+
 if [ -f "$INDEX_HTML" ] && ! grep -q "androidemu-device-detect" "$INDEX_HTML" 2>/dev/null; then
     cat >> "$INDEX_HTML" << 'INJECT_EOF'
 <script id="androidemu-device-detect">
@@ -159,22 +169,52 @@ INJECT_EOF
     echo "已注入设备检测 JS 到 ${INDEX_HTML}"
 fi
 
+### 3.9.9-r58：注入的 ICE 凭据必须与 coturn 实际口令一致。
+###   实测 2026-11-20（重装后）：3.9.4 起 TURN 口令改为安装时随机生成（26 位），
+###   但这段注入仍写死 cloudphone_secure_password + 端口 3478 —— 浏览器/桌面客户端
+###   的 RTCPeerConnection 被强制换成这组错口令 → TURN 认证 401 → 中继不通，
+###   表现就是「同网偶尔能看、跨网或电脑版握手失败」。这里改成运行时真实值。
+_AE_TURN_PW_JS="$TURN_PASSWORD"
+case "$_AE_TURN_PW_JS" in
+    ''|*[!A-Za-z0-9_]*) _AE_TURN_PW_JS="cloudphone_secure_password" ;;
+esac
+_AE_TURN_USER_JS="${TURN_USER:-cloudphone_user}"
+_AE_TURN_PORT_JS="${EXTERNAL_TURN_PORT:-3478}"
 if [ -f "$INDEX_HTML" ] && ! grep -q "androidemu-ice-config" "$INDEX_HTML" 2>/dev/null; then
-    cat >> "$INDEX_HTML" << 'INJECT_EOF'
+    cat >> "$INDEX_HTML" << INJECT_EOF
 <script id="androidemu-ice-config">
 (function(){
   var host = window.location.hostname;
   var iceServers = [
-    {urls: "turn:" + host + ":3478?transport=udp", username: "cloudphone_user", credential: "cloudphone_secure_password"},
-    {urls: "turn:" + host + ":3478?transport=tcp", username: "cloudphone_user", credential: "cloudphone_secure_password"},
-    {urls: "stun:" + host + ":3478"}
+    {urls: "turn:" + host + ":${_AE_TURN_PORT_JS}?transport=udp", username: "${_AE_TURN_USER_JS}", credential: "${_AE_TURN_PW_JS}"},
+    {urls: "turn:" + host + ":${_AE_TURN_PORT_JS}?transport=tcp", username: "${_AE_TURN_USER_JS}", credential: "${_AE_TURN_PW_JS}"},
+    {urls: "stun:" + host + ":${_AE_TURN_PORT_JS}"}
   ];
   var OrigPC = window.RTCPeerConnection || window.webkitRTCPeerConnection || window.mozRTCPeerConnection;
   if(OrigPC){
     window.RTCPeerConnection = function(config, constraints){
       config = config || {};
       config.iceServers = iceServers;
-      return new OrigPC(config, constraints);
+      var pc = new OrigPC(config, constraints);
+      /* 3.9.9-r64：断线自愈。实测 2026-11-20 21:37：连接保持 2 分 23 秒后
+         iceConnectionState 变 disconnected（浏览器切标签页/短时丢包都会触发），
+         前端不会自己重连，用户只能手动点「重试」，感受就是「连不持久」。
+         这里在状态停在 disconnected/failed 时调 restartIce() 重新收集候选，
+         标准 API，不重建 PeerConnection、不打断已建立的媒体轨道。 */
+      try {
+        pc.addEventListener("iceconnectionstatechange", function(){
+          var st = pc.iceConnectionState;
+          if (st === "disconnected" || st === "failed") {
+            setTimeout(function(){
+              var s2 = pc.iceConnectionState;
+              if (s2 === "disconnected" || s2 === "failed") {
+                try { if (pc.restartIce) pc.restartIce(); } catch(e) {}
+              }
+            }, 5000);
+          }
+        });
+      } catch(e) {}
+      return pc;
     };
     window.RTCPeerConnection.prototype = OrigPC.prototype;
     console.log("[androidemu] ICE servers injected:", iceServers);
@@ -289,6 +329,148 @@ if [ -f "$INDEX_HTML" ] && ! grep -q "androidemu-no-paste" "$INDEX_HTML" 2>/dev/
 </script>
 INJECT_EOF
     echo "已注入禁用粘贴气泡/右键菜单脚本到 ${INDEX_HTML}"
+fi
+
+### 3.9.9-r68：页面版本提示。
+### 浏览器不会主动重载页面，用户开着旧标签页时，我们在 index.html 里改的注入（ICE 凭据、
+### 断线自愈、默认语言）全都不会生效，表现就是「连接失败但看不出为什么」。
+### 这里每 60 秒比对一次 /api/version 的 build_time，变了就在右下角提示刷新（不自动刷，
+### 免得打断正在进行的操作）。纯提示，不改变任何业务行为。
+if [ -f "$INDEX_HTML" ] && ! grep -q "androidemu-version-watch" "$INDEX_HTML" 2>/dev/null; then
+    cat >> "$INDEX_HTML" << 'INJECT_EOF'
+<script id="androidemu-version-watch">
+(function(){
+  var seen = null;
+  function tip(msg){
+    var d = document.getElementById("ae-ver-tip");
+    if (!d) {
+      d = document.createElement("div");
+      d.id = "ae-ver-tip";
+      d.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:2147483647;background:#c0392b;color:#fff;padding:8px 12px;border-radius:6px;font:12px/1.5 system-ui,sans-serif;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.3)";
+      document.body.appendChild(d);
+    }
+    d.textContent = msg;
+    d.onclick = function(){ location.reload(); };
+  }
+  function check(){
+    fetch("./api/version", {cache:"no-store"}).then(function(r){ return r.ok ? r.json() : null; }).then(function(j){
+      if (!j) return;
+      var b = j.build_time || "";
+      if (!b) return;
+      if (seen === null) { seen = b; return; }
+      if (b !== seen) { tip("页面资源已更新，点此刷新"); }
+    }).catch(function(){});
+  }
+  check();
+  setInterval(check, 60000);
+})();
+</script>
+INJECT_EOF
+    echo "已注入页面版本提示（服务端更新后页面右下角会提示刷新）"
+fi
+
+### 3.9.9-r75（2026-11-23）：小白分步操作指引（纯前端提示，不改任何业务逻辑）。
+### 背景：审核员反馈"以小白身份打开，一次都没跑通"，要"给个标准步骤：第一步点什么、
+### 第二步点什么"。且最担心"点错地方引导就消失，回头怪我们"。
+### 方案：左下角常驻三步面板（上一步/下一步/退出指引）。关键——
+###   ① 只在面板内部三个按钮上绑点击，绝不监听 document 点击；
+###   ② 点页面任何地方都不会关闭引导，只有醒目的红色「退出指引」能关；
+###   ③ localStorage 记住退出状态，关一次以后不再出现。
+### 幂等靠标记判断，不拦截、不遮挡正常连接操作。
+if [ -f "$INDEX_HTML" ] && ! grep -q "androidemu-step-guide" "$INDEX_HTML" 2>/dev/null; then
+    cat >> "$INDEX_HTML" << 'INJECT_EOF'
+<script id="androidemu-step-guide">
+(function(){
+  var KEY = "androidemu_step_guide_seen";
+  try { if (localStorage.getItem(KEY) === "1") return; } catch(e) {}
+
+  var steps = [
+    {t:"第 1 步 / 共 3 步 · 找到模拟器",
+     b:"页面中间的<b>设备列表</b>里会自动出现一个设备，它就是模拟器，<b>不用手动创建</b>。列表空就等 10 秒刷新。"},
+    {t:"第 2 步 / 共 3 步 · 连接",
+     b:"<b>点那个设备卡片 → 点「连接」</b>。等 1～3 秒出画面，出来后鼠标键盘都能操作安卓。"},
+    {t:"第 3 步 / 共 3 步 · 完成",
+     b:"看到安卓桌面就是成功了。左下角「快速开始」是可选功能（连物理手机用），<b>用模拟器不用管它</b>。"}
+  ];
+  var idx = 0;
+
+  function build(){
+    if (document.getElementById("ae-step-guide")) return;
+    if (!document.body) { setTimeout(build, 300); return; }
+    var d = document.createElement("div");
+    d.id = "ae-step-guide";
+    d.style.cssText = "position:fixed;left:16px;bottom:16px;z-index:2147483646;width:300px;max-width:calc(100vw - 32px);background:rgba(16,20,28,.96);color:#e8edf5;border:1px solid rgba(120,160,220,.4);border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.4);font:13px/1.6 system-ui,-apple-system,sans-serif;overflow:hidden;";
+    d.innerHTML =
+      '<div style="padding:10px 14px;background:rgba(47,111,237,.18);font-weight:600;font-size:13px;color:#8fc7ff;display:flex;align-items:center;justify-content:space-between">'
+        + '<span id="ae-step-title"></span>'
+        + '<span id="ae-step-num" style="font-weight:400;font-size:11px;color:#9fb4cc"></span>'
+      + '</div>'
+      + '<div id="ae-step-body" style="padding:12px 14px"></div>'
+      + '<div style="padding:0 14px 12px;display:flex;gap:8px;align-items:center">'
+        + '<button id="ae-step-prev" style="flex:0 0 auto;background:#33405a;color:#dbe6f5;border:0;border-radius:6px;padding:6px 12px;font-size:12px;cursor:pointer">上一步</button>'
+        + '<button id="ae-step-next" style="flex:0 0 auto;background:#2f6fed;color:#fff;border:0;border-radius:6px;padding:6px 12px;font-size:12px;cursor:pointer">下一步</button>'
+        + '<button id="ae-step-exit" style="margin-left:auto;background:transparent;color:#ff9b9b;border:1px solid rgba(255,155,155,.5);border-radius:6px;padding:6px 10px;font-size:12px;cursor:pointer">退出指引</button>'
+      + '</div>'
+      + '<div style="padding:0 14px 10px;font-size:11px;color:#8190a4">点页面其它地方不会关闭本指引，只有「退出指引」会关闭。</div>';
+    document.body.appendChild(d);
+    document.getElementById("ae-step-prev").onclick = function(e){ e.stopPropagation(); go(idx-1); };
+    document.getElementById("ae-step-next").onclick = function(e){ e.stopPropagation(); if(idx<steps.length-1) go(idx+1); else close(); };
+    document.getElementById("ae-step-exit").onclick = function(e){ e.stopPropagation(); close(); };
+    d.onclick = function(e){ e.stopPropagation(); };
+    go(0);
+  }
+
+  function go(i){
+    idx = Math.max(0, Math.min(steps.length-1, i));
+    var t = document.getElementById("ae-step-title");
+    var b = document.getElementById("ae-step-body");
+    var n = document.getElementById("ae-step-num");
+    var prev = document.getElementById("ae-step-prev");
+    var next = document.getElementById("ae-step-next");
+    if(!t||!b||!n||!prev||!next) return;
+    t.textContent = steps[idx].t;
+    b.innerHTML = steps[idx].b;
+    n.textContent = (idx+1) + " / " + steps.length;
+    prev.style.visibility = idx===0 ? "hidden" : "visible";
+    next.textContent = idx===steps.length-1 ? "完成" : "下一步";
+  }
+
+  function close(){
+    try { localStorage.setItem(KEY, "1"); } catch(e) {}
+    var d = document.getElementById("ae-step-guide");
+    if (d && d.parentNode) d.parentNode.removeChild(d);
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", build);
+  else build();
+})();
+</script>
+INJECT_EOF
+    echo "已注入小白分步操作指引（三步，红色退出按钮，点页面其它地方不关闭）"
+fi
+
+### 3.9.9-r67（2026-11-22）：前端 JS 补丁前移到容器启动阶段（B 方案，根治）。
+### 背景：原 disable_update_popup.sh / fix_frontend_timeout.sh 在巡检中 sed 改
+### assets/*.js 后立刻 docker restart webrtc —— 重装后首次巡检必然撞上一次，
+### 直接掐断正在进行的投屏连接（实测 11-22 11:54 重装 → 12:00 巡检重启，
+### 用户看到的"偶尔断一下"就是它）。现在容器启动时就把补丁做好，巡检脚本
+### grep 到已补丁会直接退出，永不再重建/重启运行中的容器。
+### 补丁字符串与巡检脚本严格一致（DEAD URL / 7e4），避免巡检误判为未补丁。
+if [ -d "${ASSETS}/assets" ]; then
+    _AE_ORIG='https://license.webrtc-phone.com/api/version/latest'
+    _AE_DEAD='https://127.0.0.1:1/api/version/latest'
+    for _AE_JS in "${ASSETS}"/assets/index-*.js; do
+        [ -f "$_AE_JS" ] || continue
+        if grep -q "$_AE_ORIG" "$_AE_JS" 2>/dev/null; then
+            sed -i "s#${_AE_ORIG}#${_AE_DEAD}#g" "$_AE_JS" 2>/dev/null \
+                && echo "已禁用版本检查弹窗（启动期）: $(basename "$_AE_JS")"
+        fi
+        if grep -q 'const w=1e4;' "$_AE_JS" 2>/dev/null; then
+            sed -i 's/const w=1e4;/const w=7e4;/g' "$_AE_JS" 2>/dev/null \
+                && echo "已将推流等待超时 10s→70s（启动期）: $(basename "$_AE_JS")"
+        fi
+    done
+    unset _AE_ORIG _AE_DEAD _AE_JS
 fi
 
 # 6. 启动 webrtc-signaling 信令服务进程（降权到 appuser）

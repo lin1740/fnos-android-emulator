@@ -87,6 +87,20 @@ nohup bash -c '
         START_OK=0
         for TRY in 1 2 3; do
             echo "[$(date +%F\ %T)] 第 ${TRY} 次尝试启动容器…"
+            ### 3.9.9-r35：重试前先清掉上次失败留下的临时容器，并直接强杀目标容器。
+            ### 2026-11-17 18:38 实测日志：
+            ###   第 1 次 up → compose 先建 <hash>_androidemu-android（recreate 的临时容器）
+            ###     → 旧容器不响应 SIGTERM，compose 在 --timeout 内停不掉 → 重建失败
+            ###     → 临时容器留在 Created 并占住名字 → 报 Conflict，整批 up 失败（webrtc 也没起来）
+            ###   第 2 次 → 又撞上 webrtc 的临时容器 → 再失败
+            ###   第 3 次才成功，白等 75 秒，用户看到「多个同名前缀容器 + 画面服务没启动」。
+            ### redroid 实测不响应 SIGTERM（-t 8/60 都只能等到 SIGKILL），所以不给 compose
+            ### 优雅停止的机会：先删临时容器，再 docker rm -f 正式容器（只删容器，
+            ### 安卓数据在 androidemu-data 卷里，不受影响），然后 up 一步到位。
+            docker ps -a --format "{{.Names}}" 2>/dev/null | grep -E "^[0-9a-f]{12}_androidemu-" | while read -r _orph3; do
+                docker rm -f "$_orph3" >/dev/null 2>&1 && logline "重试前清理临时容器：$_orph3"
+            done
+            docker rm -f androidemu-android androidemu-webrtc >/dev/null 2>&1 || true
             ### 3.9.4 修复：强制重建 —— 安装阶段可能已用旧版镜像建过容器（卸载"保留镜像"
             ### 留下旧 tag），镜像就绪后若只做普通 up，容器不会按新镜像重建，用户会一直
             ### 停留在旧版。--force-recreate 保证容器一定使用刚就绪的镜像内容
@@ -95,7 +109,8 @@ nohup bash -c '
             ### compose 的 --force-recreate 默认只等 10 秒就 SIGKILL —— 实测
             ### 「停用→启用」后容器停在 Exited(137)、boot_completed 始终读不到，
             ### 表现为启用无效（两遍复现）。--timeout 60 让旧容器体面退出后再重建。
-            if docker compose -p androidemu up -d --force-recreate --timeout 60 2>&1; then
+            ### 3.9.9-r35：上面已 rm -f，正常情况无需等停止；--timeout 8 只作保险，避免再出现 60 秒白等
+            if docker compose -p androidemu up -d --timeout 8 2>&1; then
                 START_OK=1
                 echo "[$(date +%F\ %T)] 容器启动命令执行成功"
                 break
@@ -140,13 +155,20 @@ nohup bash -c '
             nohup bash "'"$APP_DIR"'"/scripts/redroid_adb_forward.sh install >/dev/null 2>&1 &
             nohup bash "'"$APP_DIR"'"/scripts/audio_watchdog.sh start >/dev/null 2>&1 &
             nohup bash "'"$APP_DIR"'"/scripts/boot_guard.sh start >/dev/null 2>&1 &
-            nohup bash "'"$APP_DIR"'"/scripts/webrtc_watchdog.sh start >/dev/null 2>&1 &            nohup bash "'"$APP_DIR"'"/scripts/gw_socket.sh start >/dev/null 2>&1 &
+            nohup bash "'"$APP_DIR"'"/scripts/webrtc_watchdog.sh start >/dev/null 2>&1 &
+            nohup bash "'"$APP_DIR"'"/scripts/gw_socket.sh start >/dev/null 2>&1 &
 if [ -f "'"$APP_DIR"'"/scripts/install_gms.sh ]; then
     nohup bash "'"$APP_DIR"'"/scripts/install_gms.sh >/dev/null 2>&1 &
 fi
 if [ -f "${TRIM_APPDEST}/scripts/agent_autodeploy.sh" ]; then
     nohup bash "${TRIM_APPDEST}/scripts/agent_autodeploy.sh" >/dev/null 2>&1 &
 fi
+            ### 3.9.9-r46：cgroups.json 必须写进容器 overlay 才被 init 读到
+            ### （单文件 bind 会被 init 的 `mount --bind /system/etc /etc` 顶掉）。
+            ### 脚本自身幂等 + 带 10 分钟冷却，内容已一致时不做任何重启。
+            if [ -f "'"$APP_DIR"'"/scripts/fix_cgroups_json.sh ]; then
+                nohup bash "'"$APP_DIR"'"/scripts/fix_cgroups_json.sh >/dev/null 2>&1 &
+            fi
             echo "[$(date +%F\ %T)] 容器已启动，安卓模拟器可用。GPU 自动修复已在后台执行。"
         else
             echo "[$(date +%F\ %T)] 容器启动失败（已重试3次），请检查 docker logs androidemu-android 查看具体错误"

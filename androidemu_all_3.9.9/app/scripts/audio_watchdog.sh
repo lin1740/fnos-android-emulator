@@ -19,11 +19,11 @@ if [ ! -f "$PY" ]; then
 fi
 
 running() {
-    ### 3.9.2 修正：按「本应用 audio_fix.py 的完整路径」匹配，不再按当前用户名过滤。
-    ### 原写法只认与脚本同用户的进程，而守护会降权到应用用户（docker-androidemu），
-    ### 于是系统身份视角永远"看不见"已在运行的守护 → 误报"未能拉起"并反复再起一个
-    ### （实测 NAS/ARM 每次安装都打两条告警）。
-    ps -eo args 2>/dev/null | grep -F "audio_fix.py" | grep -E ' (watchdog|start)( |$)' | grep -v grep >/dev/null 2>&1
+    ### 3.9.9-r49：只认「守护本体」（argv 最后一项是 watchdog）。
+    ### 旧判据把 `audio_fix.py start` 也算运行中，而 start 正是本脚本自己刚执行的
+    ### 那条命令（拉起守护的父进程），会误判「已在运行」而跳过兜底；
+    ### Python 侧同口径已改（见 audio_fix.py 的 _is_watchdog）。
+    ps -eo args 2>/dev/null | grep -F "audio_fix.py watchdog" | grep -v grep >/dev/null 2>&1
 }
 
 case "$ACT" in

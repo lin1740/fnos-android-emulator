@@ -19,6 +19,16 @@ esac
 LOG_DIR="${TRIM_PKGVAR:-/var/apps/androidemu/var}"
 VAR_DIR="${TRIM_PKGVAR:-/var/apps/androidemu/var}"
 mkdir -p "$LOG_DIR" 2>/dev/null || true
+### 【3.9.9-r62 采集加速】共享目录必须存在且包用户可写（容器写、宿主服务读），
+### 否则服务拿不到采集文件只能回退管道。升级路径不经过 install_init，这里补一次。
+mkdir -p "$VAR_DIR/live" 2>/dev/null || true
+chmod 775 "$VAR_DIR/live" 2>/dev/null || true
+_puid="$(id -u docker-androidemu 2>/dev/null || echo '')"
+_pgid="$(id -g docker-androidemu 2>/dev/null || echo '')"
+if [ -n "$_puid" ]; then
+    [ -n "$_pgid" ] || _pgid="$_puid"
+    chown -R "${_puid}:${_pgid}" "$VAR_DIR/live" 2>/dev/null || true
+fi
 exec >> "$LOG_DIR/upgrade.log" 2>&1
 
 ### 3.9.9-r2：升级开始同样清理旧版遗留的 ADB 转发 socat（低版本升级路径不经过
@@ -185,6 +195,7 @@ rm -f "${TRIM_PKGVAR:-/var/apps/androidemu/var}/gpu_fallback.done" \
       "${TRIM_PKGVAR:-/var/apps/androidemu/var}/dri_release.done" 2>/dev/null || true
 if [ -f "$COMPOSE" ] && [ -f "${TRIM_APPDEST}/scripts/tune_compose.sh" ]; then
     bash "${TRIM_APPDEST}/scripts/tune_compose.sh" "$COMPOSE" || true
+
 
 ### 3.9.1：设备与 compose 兜底校验。
 ### 宿主缺少 /dev/binder 或 /dev/net/tun 时，compose 的 devices 段会导致创建失败
@@ -429,18 +440,13 @@ _ae_spawn_guard(){
 ### 3.9.9：清掉 upgrade_init 留下的升级窗口标记 —— 否则新拉起的看护会继续静默
 ### 30 分钟，期间容器崩溃/丢失都无人补建。
 rm -f "$_AE_VAR/.upgrade_window" 2>/dev/null || true
-### 3.9.9-r28：boot_guard 改由 systemd 托管（root，开机自启）；register 成功后
-### 不再用降权方式起第二个实例，否则两边抢 boot_guard.lock。
+### 3.9.9-r34：不写宿主 systemd（官方不允许）。旧版若注册过，升级时清掉。
 if [ -f "${TRIM_APPDEST}/scripts/guard_service.sh" ] && [ "$(id -u)" = "0" ] \
-        && command -v systemctl >/dev/null 2>&1; then
-    if bash "${TRIM_APPDEST}/scripts/guard_service.sh" install >/dev/null 2>&1; then
-        echo "[$(date '+%F %T')] 后端看护已注册为 systemd 服务（开机自启）"
-    else
-        _ae_spawn_guard boot_guard.sh
-    fi
-else
-    _ae_spawn_guard boot_guard.sh
+        && [ -f "/etc/systemd/system/androidemu-guard.service" ]; then
+    bash "${TRIM_APPDEST}/scripts/guard_service.sh" remove >/dev/null 2>&1 || true
+    echo "[$(date '+%F %T')] 已清理旧版遗留的 systemd 看护服务"
 fi
+_ae_spawn_guard boot_guard.sh
 _ae_spawn_guard webrtc_watchdog.sh
 
 if [ -f "${TRIM_APPDEST}/scripts/gw_socket.sh" ]; then

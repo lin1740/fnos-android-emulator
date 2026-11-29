@@ -76,7 +76,7 @@ fi
 
 say ""
 say "四、镜像"
-for IMG in "$CANON_REDROID" "$CANON_WEBRTC"; do
+for IMG in "$CANON_REDROID"; do
     if docker image inspect "$IMG" >/dev/null 2>&1; then
         ok "已就绪：$IMG（$(docker image inspect -f '{{.Size}}' "$IMG" 2>/dev/null | awk '{printf "%.2f GB", $1/1073741824}')）"
     else
@@ -105,7 +105,7 @@ fi
 
 say ""
 say "六、容器与数据卷"
-for C in androidemu-android androidemu-webrtc; do
+for C in androidemu-android; do
     _st="$(docker inspect -f '{{.State.Status}}' "$C" 2>/dev/null)"
     case "$_st" in
         running)   ok "容器 $C：running" ;;
@@ -114,7 +114,7 @@ for C in androidemu-android androidemu-webrtc; do
         *)         warn "容器 $C：$_st" ;;
     esac
 done
-for V in androidemu-data androidemu-webrtc-data; do
+for V in androidemu-data; do
     docker volume inspect "$V" >/dev/null 2>&1 && ok "数据卷 $V 存在" || warn "数据卷 $V 不存在（启用时会自动创建）"
 done
 

@@ -129,20 +129,24 @@ WEB_DOWN_STAMP="$VAR_DIR/.web_down_since"
 ###   ② 安卓容器已处于 exited/created/dead —— compose 停用的终点，只要走到这里就说明
 ###      用户点了停用（或手动 docker stop）。
 user_stop_signal(){
-    if docker inspect "$C" >/dev/null 2>&1; then
-        _wst=$(docker inspect -f '{{.State.Status}}' "$C" 2>/dev/null)
-        case "$_wst" in
-            exited|created|dead)
-                _wcode=$(docker inspect -f '{{.State.ExitCode}}' "$C" 2>/dev/null | tr -d '\r\n')
-                _wfin=$(docker inspect -f '{{.State.FinishedAt}}' "$C" 2>/dev/null | cut -c1-19 | tr 'T' ' ')
-                _wts=$(date -u -d "$_wfin UTC" +%s 2>/dev/null || echo 0)
-                case "$_wts" in ''|*[!0-9]*) _wts=0 ;; esac
-                if [ "$_wcode" = "143" ] && [ "$_wts" -gt 0 ] && [ $(( $(date +%s) - _wts )) -lt 600 ]; then
-                    return 0
-                fi
-                ;;
-        esac
+    ### ⓪ 3.9.9-r47：优先看 cmd/main stop 写的显式标记（内容为本轮 boot_id）。
+    ### 比退出码可靠得多 —— 实测停用时 redroid 不响应 SIGTERM，退出码是 137 而不是 143，
+    ### 只按 143 判定会漏掉，导致画面服务容器在停用后继续挂着。
+    _usf="$VAR_DIR/.user_stopped"
+    if [ -f "$_usf" ]; then
+        _us=$(cat "$_usf" 2>/dev/null | tr -d '\r\n')
+        _bid=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null | tr -d '\r\n')
+        if [ -n "$_us" ] && [ -n "$_bid" ] && [ "$_us" = "$_bid" ]; then
+            return 0
+        fi
     fi
+    ### 3.9.9-r48：**删掉「webrtc 自己退出码 143 就判停用」这条判据**。
+    ### 实测 2026-11-18 22:22（第二轮停用→启用）：飞牛停用时画面服务是优雅退出（143），
+    ### 这个退出码和 FinishedAt 在 10 分钟内一直留着；用户再点启用、安卓容器已经 Up 之后，
+    ### 本判据仍然命中 → 每一轮都打「用户停用中 → 本轮不拉起」，
+    ### 8443 连续 4 分钟是 000，投屏彻底不可用（只能等 10 分钟自然过期）。
+    ### 判定依据改为只看「安卓容器是否在跑」和「显式停用标记」——
+    ### 安卓在跑就说明用户要用，画面服务必须拉起。
     _ast=$(docker inspect -f '{{.State.Status}}' "$ANDROID_C" 2>/dev/null)
     case "$_ast" in
         exited|created|dead) return 0 ;;
@@ -193,21 +197,31 @@ pkg_files_fresh(){
 
 ### 一次性自检：端口没在听就重建（清冲突 + up -d webrtc）
 ensure_once(){
-    ### 3.9.9：升级/重装窗口内绝不补建、不重建（原因见 pkg_files_fresh 注释）
-    if pkg_files_fresh; then
-        log "应用文件最近 ${PKG_FRESH_WINDOW}s 内被替换（升级/重装窗口）→ 本轮不拉起、不重建"
-        rm -f "$WEB_DOWN_STAMP" 2>/dev/null || true
-        return 0
+    ### 3.9.9-r53：8443 不通时先做定点自愈（端口段撞车 / 容器停在 Created）。
+    ### 必须排在「停用判定」与「升级窗口」之前，否则窗口期永远轮不到它。
+    ### 用户停用时 heal 自己会看 .app_disabled 直接退出，不会把停用的应用拉起来。
+    if [ -x "$APP_DIR/scripts/webrtc_heal.sh" ]; then
+        TRIM_APPDEST="$APP_DIR" TRIM_PKGVAR="$VAR_DIR" \
+            timeout 60 bash "$APP_DIR/scripts/webrtc_heal.sh" >>"$LOGFILE" 2>&1 || true
     fi
-    ### 3.9.8/3.9.9：停用判定见 user_stop_signal()。命中即整轮退出：
-    ### 已残留的画面服务一并停掉（否则等于没停），并清掉观察计时。
+
+    ### 3.9.9-r47：**停用判定必须排在升级/重装窗口之前**。
+    ### 实测 2026-11-18：安装完成后 5 分钟内点「停用」，pkg_files_fresh 命中后直接 return，
+    ### 画面服务容器继续 Up 了 3 分钟（8443 仍可访问），用户看到的就是「停用没停干净」。
+    ### 停用是用户的明确指令，任何窗口都不能盖过它。
     if user_stop_signal; then
         if [ "$(docker inspect -f '{{.State.Running}}' "$C" 2>/dev/null)" = "true" ]; then
             log "应用已停用（画面服务退出或安卓容器已停），但画面服务仍在运行 → 一并停止"
             docker stop "$C" >/dev/null 2>&1 || true
         else
-            log "画面服务刚被优雅停止（exit 143，用户停用中）→ 本轮不拉起，也不重建"
+            log "画面服务已停止（用户停用中）→ 本轮不拉起，也不重建"
         fi
+        rm -f "$WEB_DOWN_STAMP" 2>/dev/null || true
+        return 0
+    fi
+    ### 3.9.9：升级/重装窗口内绝不补建、不重建（原因见 pkg_files_fresh 注释）
+    if pkg_files_fresh; then
+        log "应用文件最近 ${PKG_FRESH_WINDOW}s 内被替换（升级/重装窗口）→ 本轮不拉起、不重建"
         rm -f "$WEB_DOWN_STAMP" 2>/dev/null || true
         return 0
     fi
@@ -274,11 +288,24 @@ supervise(){
 case "${1:-}" in
     ensure) ensure_once ;;
     start)
+        ### 3.9.9-r46：以 root 启动时先降权到包用户，再起常驻循环。
+        ### 背景（2026-11-18 实测）：start_pull_bg / upgrade_callback 都以系统身份
+        ### `nohup bash webrtc_watchdog.sh start`，脚本此前没有任何降权 → 宿主进程表
+        ### 里常驻一条 `root bash .../webrtc_watchdog.sh supervise`，审核口径下这就是
+        ### 「应用在宿主留 root 常驻」。setpriv 直接 exec，不留父进程。
+        ### WG_NO_DEMOTE=1 可关闭（排障用）。
+        if [ "$(id -u 2>/dev/null)" = "0" ] && [ "${WG_NO_DEMOTE:-0}" != "1" ]; then
+            _wu=$(id -u "${TRIM_RUN_USERNAME:-docker-androidemu}" 2>/dev/null)
+            _wg=$(id -g "${TRIM_RUN_USERNAME:-docker-androidemu}" 2>/dev/null)
+            if [ -n "$_wu" ] && [ -n "$_wg" ] && command -v setpriv >/dev/null 2>&1; then
+                exec setpriv --reuid="$_wu" --regid="$_wg" --init-groups -- bash "$0" start
+            fi
+        fi
         kill_stale
         if alive; then log "已在运行（pid $(cat "$PIDFILE")），跳过"; exit 0; fi
         nohup bash "$0" supervise >>"$LOGFILE" 2>&1 &
         echo $! > "$PIDFILE"
-        log "webrtc 守护已启动（pid $!，每 ${INTERVAL}s 检查画面端口）"
+        log "webrtc 守护已启动（pid $!，每 ${INTERVAL}s 检查画面端口，身份 $(id -un 2>/dev/null)）"
         ;;
     stop)
         if alive; then kill "$(cat "$PIDFILE")" 2>/dev/null || true; fi

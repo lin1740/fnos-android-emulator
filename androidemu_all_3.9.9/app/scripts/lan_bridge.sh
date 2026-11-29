@@ -35,6 +35,19 @@ setup() {
         log "检测到 OVS（虚拟机网络，通常为虚拟机功能开启）：局域网直连不支持，已跳过。请关闭 OVS 或改用仅外网模式"
         exit 0
     fi
+    ### 3.9.9-r47：**网卡名带 -ovs 后缀同样判定为 OVS**。
+    ### 实测 2026-11-18 这台 NAS：默认路由网卡是 enp3s0-ovs，而 ovs-vsctl list-br 为空 →
+    ### 上面那条检测漏判，于是照样建 macvlan → 建得出但接不上 → 删除网络并删 conf。
+    ### 每次启用都重复这一轮，容器里还会留下一条指向已删网络的引用。
+    ### 直接按网卡名跳过，彻底不再尝试。
+    _ovs_if=$(ip route show default 2>/dev/null | awk '{print $5; exit}')
+    case "$_ovs_if" in
+        *-ovs|ovs*)
+            log "默认路由网卡是 OVS 虚拟口（${_ovs_if}）→ 局域网直连不支持，已跳过（保持 NAT，不影响使用）"
+            rm -f "$CONF" 2>/dev/null
+            exit 0
+            ;;
+    esac
     detect_net || { log "无法探测局域网信息，跳过（保持 NAT）"; exit 0; }
     log "网卡=$IFACE 网段=$SUBNET/$PREFIX 网关=$GW"
     if ! docker network inspect "$NET" >/dev/null 2>&1; then

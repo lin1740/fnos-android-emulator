@@ -42,7 +42,8 @@ var (
 	PREFIX        = "/app/androidemu"
 	UPSTREAM_HOST = "127.0.0.1"
 	UPSTREAM_PORT = 8443
-	USE_TLS       = true
+	USE_TLS       = false
+	AUTO_LOGIN    = false // 内置投屏服务自带登录，网关不再代替用户登录上游
 	INTERVAL      = envInt("GW_CHECK_INTERVAL", 20)
 	WS_PING       = envInt("GW_WS_PING", 10)
 
@@ -318,7 +319,9 @@ func loadConf() {
 		}
 	}
 	// 3.9.9：配置只作兜底，容器在跑就以实际端口映射为准。
-	syncUpstreamPortFromDocker()
+	// 3.9.9（内置投屏版）：画面服务已不在容器里，端口只以 ports.conf 为准。
+	// 旧逻辑会用容器映射覆盖它，导致用户在向导里改端口后网关仍连旧端口（群友反馈的 bug）。
+	// syncUpstreamPortFromDocker()
 	if b, err := os.ReadFile(filepath.Join(APP_DEST, "docker", "docker-compose.yaml")); err == nil {
 		// 关键：只认 environment 列表里的真实配置行，不能全文搜 "USE_TLS=false" ——
 		// 实测 compose 的注释里就有这句话（历史说明文字），会把 TLS 模式误判成明文，
@@ -659,6 +662,11 @@ func marshalDefault(v interface{}, def interface{}) string {
 func ensureSession() string {
 	sessionMu.Lock()
 	defer sessionMu.Unlock()
+	// 3.9.9：画面服务改为内置进程后不再有上游账号体系（原 /api/login 已不存在）。
+	// 自动登录恒 401 且会每轮刷日志，这里直接关闭；鉴权由内置投屏服务的登录页负责。
+	if !AUTO_LOGIN {
+		return ""
+	}
 	if len(sessionJS) == 0 || time.Since(sessionTS) > 1800*time.Second {
 		if nw := loginUpstream(); nw != nil {
 			sessionJS = nw

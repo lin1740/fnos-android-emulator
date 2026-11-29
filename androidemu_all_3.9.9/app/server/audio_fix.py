@@ -29,7 +29,7 @@ import fcntl
 import signal
 import subprocess
 
-VERSION = "3.9.3"
+VERSION = "3.9.9"
 
 VAR_DIR = os.environ.get("TRIM_PKGVAR", "/var/apps/androidemu/var")
 CONTAINER = os.environ.get("CNAME", "androidemu-android")
@@ -299,21 +299,45 @@ def _own(pid):
     except Exception:
         return False
 
+def _is_watchdog(pid):
+    """是否「守护本体」：argv 最后一项必须正好是 watchdog。
+
+    2026-11-19 实测 bug（音频一直不生效的真因）：
+      旧判据是「cmdline 里出现 audio_fix.py，且含 'watchdog' 或 ' start'」。
+      而 boot_guard 每轮拉起音频守护时，先执行的是 `python3 audio_fix.py start`，
+      新守护（watchdog）由这个 start 进程 fork 出来 —— 它扫描 /proc 时会看到自己的
+      父进程 start 还活着（cmdline 含 " start"），于是判定「已有音频守护」当场退出。
+      结果：音频守护从来没真正常驻，容器重启后 debug.stagefright.ccodec 没人补，
+      Opus 编码器不可用 → 开音频连接直接失败（scrcpy 报 Could not create default
+      audio encoder for opus）。
+      这里只认「最后一项 = watchdog」，并且下面的扫描跳过父进程，从根上避免自匹配。
+    """
+    cmd = pid_cmdline(pid).strip()
+    if not cmd or "audio_fix.py" not in cmd:
+        return False
+    parts = cmd.split()
+    return bool(parts) and parts[-1] == "watchdog"
+
 def watchdog_pid():
     """PID 文件 + cmdline 身份校验（不依赖 pkill）。
 
-    PID 文件缺失/过期时按命令行兜底扫描：3.0.2 及更早的守护 argv 是 `audio_fix.py start`
-    （fork 出守护后父进程退出），只认 `watchdog` 会把"已在运行的旧守护"当成不存在，
-    start 会重复拉起、stop 也杀不掉（x86 真机实测）。
+    2026-11-19：判据收紧为「argv 最后一项 == watchdog」（见 _is_watchdog）。
+    旧版把 `audio_fix.py start` 也算作守护，而 start 正是拉起守护的父进程，
+    守护自查时必然命中父进程 → 每轮都自我判重退出，守护永不常驻。
+    扫描时额外跳过自身与父进程，彻底消除这个自匹配。
     """
     try:
         with open(PID_FILE) as f:
             pid = int(f.read().strip())
-        if pid_alive(pid) and _own(pid) and "audio_fix" in pid_cmdline(pid):
+        if pid_alive(pid) and _own(pid) and _is_watchdog(pid):
             return pid
     except Exception:
         pass
     me = os.getpid()
+    try:
+        parent = os.getppid()
+    except Exception:
+        parent = -1
     try:
         entries = os.listdir("/proc")
     except Exception:
@@ -322,12 +346,9 @@ def watchdog_pid():
         if not e.isdigit():
             continue
         p = int(e)
-        if p == me or not _own(p):
+        if p == me or p == parent or not _own(p):
             continue
-        cmd = pid_cmdline(p)
-        if "audio_fix.py" not in cmd:
-            continue
-        if "watchdog" in cmd or " start" in cmd or cmd.endswith("start"):
+        if _is_watchdog(p):
             return p
     return None
 

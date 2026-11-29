@@ -37,7 +37,7 @@ func readRespHead(br *bufio.Reader) (int, []string, error) {
 	return code, lines, nil
 }
 
-// 3.9.9：与穿云投屏 0.4.4 保持同一套判据 —— 按扩展名认定静态资源，不针对某个文件名写死。
+// 3.9.9：与原投屏容器 0.4.4 保持同一套判据 —— 按扩展名认定静态资源，不针对某个文件名写死。
 // 前端会引用 public 根资源（如 <img src="/logo.svg">、manifest.webmanifest 等），
 // 上游后续新增任何根资源都应同样按静态文件处理。
 var staticExts = []string{".js", ".mjs", ".css", ".map", ".json", ".woff", ".woff2", ".ttf", ".otf", ".eot",
@@ -233,8 +233,10 @@ func handleRequest(conn net.Conn) {
 	// 字母「Clou / Phon」。原因是前端写死 <img src="/logo.svg">，经门户访问时被补成
 	// /app/androidemu/logo.svg，而 /logo.svg 不在 knownPrefixes 里 → 走到这里被回退成
 	// 首页 HTML → 浏览器把 HTML 当图片 → 裂图后回落到 alt 文本「Cloud Phone Logo」。
-	// 与穿云投屏 0.4.4 的修法一致：以静态扩展名结尾的资源一律按静态资源代理上游。
-	if method == "GET" && !knownPath(bare) && !isRootStatic(bare) {
+	// 与原投屏容器的修法一致：以静态扩展名结尾的资源一律按静态资源代理上游。
+	// 3.9.9（内置投屏版）：上游已改为单页控制台，不再需要 SPA 回退。
+	// 旧逻辑会把我们的页面反复改写成 /，导致门户里显示空白窗。
+	if false && method == "GET" && !knownPath(bare) && !isRootStatic(bare) {
 		logf("SPA fallback: %s -> /", bare)
 		path = "/"
 		bare = "/"

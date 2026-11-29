@@ -92,12 +92,11 @@ fi
 ### 穿云投屏镜像永远固定在发布本包时实测适配的版本；上游发新版经我们适配后
 ### 由新应用包统一更新锁定值，用户侧永不自动跟随上游。
 : "${WEBRTC_REPO:=buutuu/scrcpy-over-webrtc}"
-: "${WEBRTC_DIGEST:=sha256:dc6e62393e0e490c79410d8b41ef32896f7a384b97077e4b5cfb9804a4bb2cdd}"
+: "${WEBRTC_DIGEST:=sha256:6707e3b292d9a3d031f8168ffd0e1e94e67d8b53018d44226813aaa474a05c07}"
 : "${OFF_WEBRTC:=buutuu/scrcpy-over-webrtc:latest}"
 : "${CACHE_REDROID:=androidemu-cache/redroid:12.0.0}"
 : "${CACHE_WEBRTC:=androidemu-cache/webrtc:latest}"
 restore_img_from_cache "$CANON_REDROID" "$OFF_REDROID" "$CACHE_REDROID"
-restore_img_from_cache "$CANON_WEBRTC" "$OFF_WEBRTC" "$CACHE_WEBRTC"
 
 ### 3.8.9：【问题4 修复】升级时把「穿云投屏（latest 浮动标签）」尽力刷新到最新版。
 ### 背景：穿云投屏镜像 tag 是 latest，但升级流程里 compose 的 pull_policy=missing 与
@@ -148,11 +147,6 @@ refresh_latest_image() {
 }
 ### 3.9.1：镜像按 WEBRTC_DIGEST 锁定时跳过 latest 刷新 —— 上游推送新 latest 不再影响
 ### 已装用户（配置与镜像版本永远对应）；跟随上游改用「发布新版应用包（换 digest）」。
-if [ -n "${WEBRTC_DIGEST:-}" ]; then
-    echo "[$(date '+%F %T')] 穿云投屏镜像已按 digest 锁定（${WEBRTC_DIGEST}），跳过 latest 刷新"
-else
-    refresh_latest_image "$WEBRTC_REPO:$WEBRTC_TAG" "$CANON_WEBRTC" "$OFF_WEBRTC" "$CACHE_WEBRTC"
-fi
 
 ### 2.0.18：【关键】安装/升级阶段由应用自己把两个镜像准备好（加速源优先 → 官方回退）。
 ### 背景：飞牛 docker-project 会在安装/更新时执行 `docker compose pull`；compose 的
@@ -227,18 +221,9 @@ if ! androidemu_ensure_image "$CANON_REDROID" "$OFF_REDROID" "$OFF_REDROID"; the
     } > "${TRIM_TEMP_LOGFILE:-/tmp/androidemu-install-msg.txt}" 2>/dev/null || true
     exit 1
 fi
-if ! androidemu_ensure_image "$CANON_WEBRTC" "$OFF_WEBRTC" "$OFF_WEBRTC"; then
-    {
-        echo "无法准备穿云投屏（WebRTC 云手机画面）镜像：所有加速源与 Docker Hub 官方源均不可达。"
-        echo "请检查 NAS 外网/代理或更换加速源后重试；本次升级已中止，未改动现有安装与数据。$FEEDBACK_INFO"
-        echo "若处于晚间时段（约 19:00~24:00），国际链路易拥塞、部分加速源可能限速，可改在白天或 24 点后重试（安装失败不会影响现有数据，重装即可）。"
-    } > "${TRIM_TEMP_LOGFILE:-/tmp/androidemu-install-msg.txt}" 2>/dev/null || true
-    exit 1
-fi
 ### 缓存 tag 同步（供下次升级秒级恢复）
 docker tag "$CANON_REDROID" "$CACHE_REDROID" 2>/dev/null || true
 docker tag "docker.m.daocloud.io/${REDROID_REPO}:${REDROID_TAG}" "$CACHE_REDROID" 2>/dev/null || true
-docker tag "$CANON_WEBRTC" "$CACHE_WEBRTC" 2>/dev/null || true
 ### 3.9.9：digest 锁定时，缓存只从「已按锁定内容纠正的 CANON」写入。
 ### 不再用 daocloud 的 latest 回打缓存 —— 该 tag 可能是过期旧版，会覆盖缓存，
 ### 导致下一次升级 restore_img_from_cache 又把旧内容恢复成 CANON。

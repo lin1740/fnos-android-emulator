@@ -255,6 +255,28 @@ if [ "$FORCE_SOFTWARE" = "0" ] && [ -n "$DRM_NODE" ] && [ -n "$DRI_DIR" ] && [ "
     GPU_OK=1
 fi
 
+### 【2026-11-28 定论】不再按显卡厂商一刀切。
+###   是否启用 GPU 直通只看「能力检测」结果：GPU_OK=1 表示 renderD 节点存在、对应 Mesa/DRI
+###   驱动确实存在、且不是 vmwgfx/virtio_gpu 这类虚拟显卡。AMD(radeonsi/r600)、
+###   Intel(iris/i915)、NVIDIA(nouveau) 全部走同一套判据，谁的驱动齐全谁就开。
+###   断流真因已定位并修复：fncast.pid 丢失时 fncast_daemon status 误报 stopped，
+###   boot_guard 每 60 秒拉起第二份投屏进程，打断 scrcpy 视频通道（表现为每分钟 EOF）。
+###   修复后 NAS（A8-7500 + radeonsi）GPU 直通连续运行 vfps 稳定 20~23、零断流，
+###   容器空闲 CPU 从 ~89% 降到 ~17%、内存省约 300MB。
+###   确需强制软渲染可设 ANDROIDEMU_ALLOW_AMD_GPU=0（保留旧开关，默认启用）。
+if [ "$GPU_OK" = "1" ]; then
+    case "$_GPU_DRV" in
+        radeon|amdgpu|amdgpu-pro)
+            if [ "${ANDROIDEMU_ALLOW_AMD_GPU:-1}" = "0" ]; then
+                echo "tune_compose[$ARCH]: AMD 显卡（$_GPU_DRV）按 ANDROIDEMU_ALLOW_AMD_GPU=0 强制软件渲染"
+                GPU_OK=0
+            else
+                echo "tune_compose[$ARCH]: AMD 显卡（$_GPU_DRV）能力检测通过 → 启用 GPU 直通（强制软渲染设 ANDROIDEMU_ALLOW_AMD_GPU=0）"
+            fi
+            ;;
+    esac
+fi
+
 ### ── 能力检测 3：NVIDIA GPU（host 模式需完整用户态栈；NVENC 硬编需 nvidia-vaapi-driver） ──
 NVIDIA_DEVICES=""
 NVIDIA_LIBS_DIR=""
@@ -398,9 +420,9 @@ if [ "$GPU_OK" = "1" ]; then
             sed -i "0,\#androidboot\.redroid_gpu_mode=host#s##&\n      - androidboot.redroid_gpu_node=$DRM_NODE#" "$COMPOSE"
         fi
     fi
-    sed -i 's/androidboot\.redroid_fps=[0-9]*/androidboot.redroid_fps=60/' "$COMPOSE"
+    sed -i 's/androidboot\.redroid_fps=[0-9]*/androidboot.redroid_fps=45/' "$COMPOSE"
     ### ④ 画面服务回升到 GPU 档（此前可能被软件档降过）
-    sed -i 's/"fps":30/"fps":60/g' "$COMPOSE"
+    sed -i 's/"fps":30/"fps":45/g' "$COMPOSE"
     sed -i 's/"size":960/"size":1280/g' "$COMPOSE"
     sed -i 's/"maxBitrate":6/"maxBitrate":10/g' "$COMPOSE"
     ### 3.8.3 VAAPI硬件编码能力检测：仅当宿主 GPU 真正支持 VAAPI 编码时才启用，
@@ -465,7 +487,8 @@ else
         "$COMPOSE"
     ### 3.8.9：移除上一版自动插入的完整 NVIDIA 用户态栈挂载块
     sed -i '/# >>> androidemu-nvidia-libs/,/# <<< androidemu-nvidia-libs/d' "$COMPOSE" 2>/dev/null || true
-    sed -i 's/androidboot\.redroid_fps=60/androidboot.redroid_fps=30/' "$COMPOSE"
+    ### 3.9.9-r61：软件渲染下不再把刷新率降到 30（实测 30/60/120Hz 平均 8.8/9.7/10.7fps，瓶颈是编码器）
+    : # redroid_fps 保持 60
     ### 3.4.7：无 DRM 渲染节点时必须显式 gpu_mode=guest（swiftshader），
     ### 否则 redroid 默认尝试 GPU 直通导致 SurfaceFlinger 反复重启、安卓无法 boot_completed。
     ### 有 DRM 节点但缺 Mesa DRI 驱动时不强制 guest（由 redroid 默认行为兜底，避免与部分宿主参数冲突）。
@@ -475,17 +498,15 @@ else
             echo "tune_compose[$ARCH]: 无 DRM 节点，显式 gpu_mode=guest（swiftshader 软件渲染）"
         fi
     fi
-    ### 软件渲染下【画面服务也要跟着降档】：安卓内部跑 30fps，画面服务若仍按 60fps/1280/10Mbps
-    ### 编码，SwiftShader 下纯属浪费（更卡、更占带宽）。
+    ### 【2026-11-28 定稿】软件渲染只降帧率上限，绝不降分辨率、不砍码率：
+    ### 用户明确要求画质优先，硬件跟不上就接受较低帧率（不再用 960/6Mbps 换帧数）。
     sed -i 's/"fps":60/"fps":30/g' "$COMPOSE"
-    sed -i 's/"size":1280/"size":960/g' "$COMPOSE"
-    sed -i 's/"maxBitrate":10/"maxBitrate":6/g' "$COMPOSE"
     if [ "$FORCE_SOFTWARE" = "1" ]; then
         echo "tune_compose[$ARCH]: 强制软件渲染（GPU 直通在容器内失败后的自动回退）"
     else
         echo "tune_compose[$ARCH]: 软件渲染 swiftshader（DRM 节点=${DRM_NODE:-无}，DRI=${DRI_DIR:-无}）"
     fi
-    echo "tune_compose[$ARCH]: 画面服务已同步降档：30fps / 长边 960 / 6Mbps"
+    echo "tune_compose[$ARCH]: 软件渲染上限 30fps，分辨率/码率保持原生（不做降质换帧）"
 fi
 
 ### binderfs 形态：无 /dev/binder 静态节点则移除其设备直通（容器内自建 binderfs）
@@ -807,6 +828,27 @@ else
         sed -i '\#^[[:space:]]*security_opt:[[:space:]]*$#d' "$COMPOSE" 2>/dev/null || true
     fi
     echo "tune_compose[$ARCH]: 未找到 seccomp 配置，已移除该项（安全性略降，不影响启动）"
+fi
+
+### 3.9.9-r44：cgroups.json 挂载同样必须换成真实安装目录的绝对路径。
+### 模板里写的是 /var/apps/<app>/target/... 这种飞牛软链路径，个别机器首次启用那一刻
+### 软链还没建立 → dockerd 解析不到文件 → 把挂载源当成"要创建的目录" → mount 报
+### not a directory → 容器创建失败 → 应用中心只显示「compose或者container异常」。
+### 另外这份文件还要同步到 /docker/：飞牛 docker-project 机制会从这个目录启停容器。
+_CG_FILE=""
+for _cand in "$_COMP_REAL/cgroups.json" "$_COMP_DIR/cgroups.json"; do
+    [ -n "$_cand" ] && [ -f "$_cand" ] && { _CG_FILE="$_cand"; break; }
+done
+if [ -n "$_CG_FILE" ]; then
+    sed -i -E "s#^([[:space:]]*-[[:space:]]*)[^:]*/docker/cgroups\.json:#\1${_CG_FILE}:#" "$COMPOSE" 2>/dev/null || true
+    sed -i -E "s#^([[:space:]]*-[[:space:]]*)\./cgroups\.json:#\1${_CG_FILE}:#" "$COMPOSE" 2>/dev/null || true
+    cp -f "$_CG_FILE" /docker/cgroups.json 2>/dev/null || true
+    chmod 644 /docker/cgroups.json 2>/dev/null || true
+    echo "tune_compose[$ARCH]: cgroups.json 挂载路径 → $_CG_FILE（并同步到 /docker/）"
+else
+    ### 找不到就整行删掉：宁可放弃这条降噪，也不能让容器起不来。
+    sed -i '\#^[[:space:]]*-[[:space:]]*[^:]*cgroups\.json:#d' "$COMPOSE" 2>/dev/null || true
+    echo "tune_compose[$ARCH]: 未找到 cgroups.json，已移除该挂载（cgroup 警告会回来，但保证能启动）"
 fi
 
 exit 0

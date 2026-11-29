@@ -177,6 +177,34 @@ elif [ -z "${wizard_keep_data:-}" ]; then
     _AE_CONTAINERS_GONE=0
 else
     echo "[$(date '+%F %T')] 未选择删除数据（wizard_keep_data=${wizard_keep_data}），保留安卓数据"
+    ### 3.9.9-r46：保留数据 ≠ 保留旧实例（用户 2026-11-18 要求）。
+    ### /data/local/tmp 里的 cloudphone-agent（12.5MB）、libsys_core.so、agent.log 是
+    ### 由包内重新部署的可再生产物，留着会让重装后的新服务端对上旧二进制（旧 TURN 口令 /
+    ### 旧协议参数），是「改了也不生效、一直离线」的一个来源。
+    ### 这些文件属主是容器内的 shell（宿主没有对应用户），目录权限 771，包用户在宿主侧
+    ### rm 会被静默拒绝 —— 必须趁容器还在，用容器内身份删。
+    _ae_clean_agent() {
+        docker inspect androidemu-android >/dev/null 2>&1 || return 2
+        if [ "$(docker inspect -f '{{.State.Status}}' androidemu-android 2>/dev/null)" != "running" ]; then
+            docker start androidemu-android >/dev/null 2>&1 || true
+            _w=0
+            while [ "$_w" -lt 20 ]; do
+                [ "$(docker inspect -f '{{.State.Status}}' androidemu-android 2>/dev/null)" = "running" ] && break
+                sleep 1; _w=$((_w+1))
+            done
+        fi
+        docker exec androidemu-android /system/bin/sh -c \
+            "rm -f /data/local/tmp/cloudphone-agent /data/local/tmp/libsys_core.so \
+                   /data/local/tmp/agent.log /data/local/tmp/.bg_dexopt_queued \
+                   /data/local/tmp/app_process 2>/dev/null; \
+             ls /data/local/tmp 2>/dev/null | wc -l" >/dev/null 2>&1
+        return $?
+    }
+    if _ae_clean_agent; then
+        echo "[$(date '+%F %T')] 已在容器内清理旧 agent 实例（cloudphone-agent / libsys_core.so / agent.log）"
+    else
+        echo "[$(date '+%F %T')] 提示：旧 agent 实例未清理（容器不可用），重装后由包内重新部署覆盖"
+    fi
 fi
 
 for C in androidemu-android androidemu-webrtc androidvm-rd-android androidvm-rd-webrtc; do

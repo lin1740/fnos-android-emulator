@@ -400,11 +400,11 @@ func statusPageHTML(errMsg string) []byte {
 	case containers["androidemu-android"] == "":
 		stage, title, desc = "no_container", "安卓容器未创建", "安卓容器尚未创建，可能安装未完成或被手动删除。请尝试在应用中心停用后重新启用。"
 	case strings.Contains(containers["androidemu-android"], "Exited"):
-		stage, title, desc = "container_exited", "安卓容器已停止", "安卓容器已退出。请在应用中心点击「停用」后再「启用」，或查看日志排查原因。"
+		stage, title, desc = "container_exited", "安卓容器已停止", "安卓容器已退出，系统会在 1 分钟内自动重新拉起。页面会自己刷新，不用手动点任何按钮。"
 	case !boot:
 		stage, title, desc = "booting", "安卓系统正在启动", "容器已运行，但安卓系统尚未完成启动。首次启动可能需要 1-3 分钟，请刷新页面重试。"
 	default:
-		stage, title, desc = "upstream_down", "画面服务未响应", "安卓系统已启动，但穿云投屏画面服务暂时无响应。请刷新页面，或在应用中心停用后重新启用。"
+		stage, title, desc = "upstream_down", "画面服务未响应", "安卓系统已启动，但内置投屏服务暂时无响应。请刷新页面，或在应用中心停用后重新启用。"
 	}
 	rows := ""
 	for name, st := range containers {
@@ -431,7 +431,7 @@ func statusPageHTML(errMsg string) []byte {
 			// （实测用户看到的就是一行「EOF」）用红框甩出来，既看不懂也不知道做什么。
 			// 改为可操作提示，技术细节缩到小字里备查。
 			errHtml = "<div class='notice'>投屏服务暂时没有应答。常见原因：刚刚重启、服务还在初始化；" +
-				"或投屏容器卡住。可先等 10 秒（页面会自动刷新），仍不恢复就点下方「重启投屏服务」。</div>" +
+				"或投屏进程卡住。可先等 10 秒（页面会自动刷新），仍不恢复就点下方「重启投屏服务」。</div>" +
 				"<p style='font-size:12px;color:#999;margin:6px 0'>技术信息：" + htmlEscape(errMsg) + "</p>"
 		default:
 			errHtml = "<div class='error'>" + htmlEscape(errMsg) + "</div>"
@@ -607,11 +607,13 @@ func apiHealthFix(action string) []byte {
 			setMsg(false, err.Error())
 		}
 	case "restart_webrtc":
-		// 3.9.9：投屏容器（androidemu-webrtc）才是「画面服务」本体。
-		// 原来三个动作里没有任何一个会重启它 —— 端口无应答时用户只能干等。
-		err := exec.Command(bin("docker"), "restart", "androidemu-webrtc").Run()
+		// 3.9.9：画面服务已改为宿主机内置投屏进程（fncast_daemon.sh），不再是容器。
+		// 这里重启该进程；端口无应答时用户点「重启投屏服务」即可，无需等看护。
+		err := exec.Command(bin("bash"), "-c",
+			"TRIM_PKGVAR='"+VAR_DIR+"' TRIM_APPDEST='"+APP_DEST+"' TRIM_PKGDEST='"+APP_DEST+
+				"' bash '"+APP_DEST+"/scripts/fncast_daemon.sh' restart").Run()
 		if err == nil {
-			setMsg(true, "投屏服务正在重启，约 15 秒后请刷新页面")
+			setMsg(true, "投屏服务正在重启，约 5 秒后请刷新页面")
 		} else {
 			setMsg(false, err.Error())
 		}

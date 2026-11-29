@@ -258,7 +258,18 @@ start_forward() {
     ### （例如容器刚起时 runtime_guard.sh 会拉起 ADB 转发）。若直接 spawn，supervise
     ### 就以 高权限常驻；降权看护随后又杀不掉它，形成 高权限版 + 降权版并存。
     ### 这里统一以包用户 spawn，所有调用路径（系统身份或包用户）都得到同一个身份。
-    if [ "$(id -u)" = "0" ] && command -v runuser >/dev/null 2>&1 \
+    ### 3.9.9-r45：优先 setpriv —— runuser 会以 root 常驻当父进程，宿主进程表里
+    ### 就多一条 `root runuser -u docker-androidemu -- ... redroid_adb_forward.sh supervise`，
+    ### 审核口径下这就是「宿主留 root 常驻」。setpriv 直接 exec，不留父进程。
+    _u=$(id -u "${TRIM_RUN_USERNAME:-docker-androidemu}" 2>/dev/null)
+    _g=$(id -g "${TRIM_RUN_USERNAME:-docker-androidemu}" 2>/dev/null)
+    if [ "$(id -u)" = "0" ] && [ -n "$_u" ] && [ -n "$_g" ] && command -v setpriv >/dev/null 2>&1; then
+        nohup setpriv --reuid="$_u" --regid="$_g" --init-groups -- \
+            env TRIM_PKGVAR="$VAR_DIR" CNAME="$C" ADB_PORT="$PORT" \
+                ADB_TARGET_PORT="$TARGET" ADB_BIND="$BIND_HOST" \
+                ADB_FORWARD_CHECK_INTERVAL="$CHECK_INTERVAL" \
+                bash "$SELF" supervise >>"$LOGFILE" 2>&1 &
+    elif [ "$(id -u)" = "0" ] && command -v runuser >/dev/null 2>&1 \
        && id "${TRIM_RUN_USERNAME:-docker-androidemu}" >/dev/null 2>&1; then
         nohup runuser -u "${TRIM_RUN_USERNAME:-docker-androidemu}" -- \
             env TRIM_PKGVAR="$VAR_DIR" CNAME="$C" ADB_PORT="$PORT" \

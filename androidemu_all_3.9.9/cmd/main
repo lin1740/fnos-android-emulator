@@ -103,28 +103,55 @@ def _spawn_as_pkg(args, cwd=None, timeout=None):
 def _spawn_backend(args, cwd=None):
     """后端看护（boot_guard）启动。
     ### 3.9.9-r28：官方口径「前台进程不要 root，后端可酌情允许 root」。
-    ### 后端要起容器、杀卡死进程、改容器文件属主，包用户做不到，所以允许以当前身份
-    ### （通常是 root）运行。**只给后端用**：对外的前端网关仍走 _spawn_as_pkg 降权。
+    ### 3.9.9-r41：**改成优先降权到包用户**。2026-11-17 实测：飞牛轮询 cmd/main status
+    ### 的身份是 root，而 status 是唯一能补起看护的入口 —— 于是 boot_guard 被起成了
+    ### 宿主 root 常驻进程，pid/log/锁 全变成 root 所有；下一次以包用户运行的流程
+    ### 又写不进这些文件，看护重新静默失效（这正是「刚启用好好的、过一会儿又坏」的循环）。
+    ### 包用户本就在 docker 组：起停容器、docker exec、docker top 都够用；
+    ### 容器内需要 uid 0 的操作用 docker exec -u 0 完成，宿主侧不需要 root。
+    ### 仅在拿不到 runuser、无法降权时，才退回以当前身份运行（保证看护不会起不来）。
     """
-    return subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    ### 3.9.9-r45：**优先 setpriv**。runuser 是 fork+waitpid 实现，降权后的看护是它的
+    ### 子进程，它自己以 root 常驻在宿主进程表里（实测一台机上同时有 3 个这样的父进程），
+    ### 审核看到的就是「宿主留 root 常驻」。setpriv 直接 exec，不留父进程。
+    _u = _g = None
+    try:
+        _pw = pwd.getpwnam(_pkg_user_name())
+        _u, _g = _pw.pw_uid, _pw.pw_gid
+    except Exception:
+        pass
+    _sp = shutil.which("setpriv") if os.geteuid() == 0 else None
+    if _sp and _u is not None and _g is not None:
+        _cmd = [_sp, "--reuid=%d" % _u, "--regid=%d" % _g, "--init-groups", "--"] + list(args)
+    else:
+        _ru = None
+        if os.geteuid() == 0:
+            _ru = shutil.which("runuser") or "/usr/sbin/runuser"
+            if not os.path.exists(_ru):
+                _ru = None
+        _cmd = ([_ru, "-u", _pkg_user_name(), "--"] if _ru else []) + list(args)
+    return subprocess.Popen(_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                             cwd=cwd, start_new_session=True)
 
 
 def _start_guard_service():
-    """优先用 systemd 拉起后端看护 —— 这是「NAS 重启后自动恢复」的唯一可靠入口。"""
-    if os.geteuid() != 0:
-        return False
-    try:
-        r = subprocess.run(["systemctl", "start", "androidemu-guard"],
-                           capture_output=True, timeout=40)
-        return r.returncode == 0
-    except Exception:
-        return False
+    """3.9.9-r34：**故意不实现** —— 官方明确禁止应用写宿主 systemd / 开机项。
+    保留函数名只为兼容旧调用点：恒返回 False，调用方回落到 _spawn_backend
+    （看护作为应用自己的子进程运行，随应用停止而停止，宿主不留任何开机项）。
+    """
+    return False
 
 
 def _gateway_alive():
-    r = run("ps -eo args 2>/dev/null | grep -F '%s/server/gateway' "
-            "| grep -E 'gateway(_amd64|_arm64) (supervise|serve)' | grep -v grep" % APP_DEST,
+    ### 3.9.9-r41：路径别名坑 —— 同一个应用目录有两个等价路径
+    ### （/vol1/@appcenter/androidemu 与 /var/apps/androidemu/target），
+    ### 网关实际以哪个路径启动取决于当初是谁拉起的。旧写法只 grep $APP_DEST，
+    ### 别名不同就判成「网关缺失」，于是每次 status 都白 spawn 一次 start（30 秒一次）。
+    ### 这里改成「含 server/gateway_ + 含 androidemu + 是 supervise/serve」，
+    ### 两个别名都能命中。
+    r = run("ps -eo args 2>/dev/null | grep -F 'server/gateway_' "
+            "| grep -F 'androidemu' "
+            "| grep -E 'gateway(_amd64|_arm64) (supervise|serve)' | grep -v grep",
             timeout=10)
     return bool(r and (r.stdout or b"").strip())
 
@@ -155,16 +182,195 @@ def _image_pulling():
     return age < 2400
 
 
-def ensure_gateway_quiet():
-    """**只在网关缺失时补起**，成功与否都不影响调用方返回值。
-    ### 3.9.9-r26：这是开机后唯一会被飞牛周期性触发的入口（它只轮询 status，不调 start）。
-    ### NAS 重启后安卓容器会被 docker 自己拉起来，而网关与 boot_guard 属宿主进程、没人启动，
-    ### 于是 app.sock 变成关机前的僵尸 → 飞牛反代 502 Bad Gateway，等多久都不会好。
-    ### 这里 30 秒防抖，避免 status 被高频调用时反复 spawn。
+def _proc_argv(pid):
+    try:
+        with open("/proc/%s/cmdline" % str(pid).strip(), "rb") as f:
+            return f.read().split(b"\0")
+    except Exception:
+        return []
+
+
+def _boot_id():
+    try:
+        with open("/proc/sys/kernel/random/boot_id") as f:
+            return f.read().strip()
+    except Exception:
+        return ""
+
+
+def _user_stopped_flag():
+    """与 boot_guard 的 .user_stopped 完全同一套语义：文件内容 = 停用时的 boot_id。
+    · 同一次开机内存在 → 用户主动停用，谁都不许把容器拉回来；
+    · 重启后 boot_id 变化 → 标记过期，清掉并恢复正常自愈。
     """
-    if _gateway_alive():
+    _p = os.path.join(VAR_DIR, ".user_stopped")
+    ### 3.9.9-r50：持久停用标记优先。用户停用后即使重启（boot_id 变了）也不许自愈，
+    ### 只有 start()（用户点启用）会删掉 .app_disabled。否则「停用 + 重启」会被
+    ### 开机自启反过来拉起，等于用户关不掉。
+    if os.path.exists(os.path.join(VAR_DIR, ".app_disabled")):
+        return True
+    try:
+        _saved = open(_p).read().strip()
+    except Exception:
+        return False
+    _cur = _boot_id()
+    if _saved and _cur and _saved != _cur:
+        try:
+            os.remove(_p)
+        except OSError:
+            pass
+        log("状态检查：停用标记已过期（期间重启过）→ 清除，恢复自愈")
+        return False
+    return True
+
+
+def _selfheal_down():
+    """容器没在运行时的后台自愈（120 秒防抖，绝不在 status 里阻塞）。
+    ### 3.9.9-r41：为什么需要 —— 飞牛点「启用」只做 compose start、不调 cmd/main start，
+    ### NAS 重启后如果 docker 没按 restart 策略把容器带起来（镜像被清 / 上次 up 失败 /
+    ### 容器被删），应用中心就一直显示未运行，用户只能自己去点或敲命令。
+    ### 这里把「容器该在但不在」的三种情况分开处理，且**尊重用户停用**：
+    ###   ① 有 .user_stopped（本轮 boot_id）→ 调用方已判掉，不会走到这里；
+    ###   ② 容器还在（exited/created）→ compose start 重新拉起；
+    ###   ③ 容器已不存在 → 后台 start_pull_bg（缺镜像先拉再创建）。
+    ### 返回值语义不动：status 仍然按容器实际状态返回，飞牛状态机不受影响。
+    """
+    _stamp = os.path.join(VAR_DIR, ".down_heal_at")
+    try:
+        _last = int((open(_stamp).read().strip() or "0"))
+    except Exception:
+        _last = 0
+    if time.time() - _last < 120:
         return
-    _stamp = os.path.join(VAR_DIR, ".gw_heal_at")
+    try:
+        open(_stamp, "w").write(str(int(time.time())))
+    except Exception:
+        pass
+    _r = run("docker ps -a --filter name=androidemu-android --format '{{.Names}}'", timeout=10)
+    _exists = bool(_r and (_r.stdout or b"").strip())
+    if _exists:
+        log("状态检查：容器已存在但未运行 → 后台 compose start")
+        _ok = False
+        if os.path.exists(COMPOSE):
+            try:
+                subprocess.Popen(["docker", "compose", "-p", "androidemu", "-f", COMPOSE, "start"],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 start_new_session=True)
+                _ok = True
+            except Exception as e:
+                log("compose start 失败，改按容器名启动：%r" % (e,))
+        if not _ok:
+            try:
+                subprocess.Popen(["docker", "start", "androidemu-android", "androidemu-webrtc"],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 start_new_session=True)
+            except Exception as e:
+                log("按容器名启动也失败：%r" % (e,))
+    else:
+        log("状态检查：容器不存在（镜像缺失/被清理）→ 后台拉取镜像并创建")
+        _pull = os.path.join(APP_DEST, "scripts", "start_pull_bg.sh")
+        if os.path.exists(_pull):
+            try:
+                subprocess.Popen(["bash", _pull], stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, cwd=APP_DEST, start_new_session=True)
+            except Exception as e:
+                log("后台拉取启动失败：%r" % (e,))
+
+
+def _boot_guard_pids():
+    """返回 [(pid, uid)] —— 所有真正的看护巡检进程。
+    ### 3.9.9-r41：用 /proc 的 argv 精确比对，不用 ps|grep（grep 模式串会出现在
+    ### 执行 ps 的那条命令行里，判活容易假阳性）。argv 形状固定：
+    ###   bash <APP>/scripts/boot_guard.sh supervise
+    """
+    _out = []
+    try:
+        for _d in os.listdir("/proc"):
+            if not _d.isdigit():
+                continue
+            _a = _proc_argv(_d)
+            if not (len(_a) >= 3 and _a[1].endswith(b"/scripts/boot_guard.sh") and _a[2] == b"supervise"):
+                continue
+            try:
+                _uid = os.stat("/proc/" + _d).st_uid
+            except OSError:
+                continue
+            _out.append((int(_d), _uid))
+    except OSError:
+        pass
+    return _out
+
+
+def _boot_guard_alive():
+    return bool(_boot_guard_pids())
+
+
+def _ensure_boot_guard_quiet():
+    """看护缺失就补起（独立 30 秒防抖，绝不改 status 返回值）。
+    ### 3.9.9-r41：2026-11-17 实测定位 —— 飞牛点「启用」只做 compose start：
+    ### 容器 created 仍是 20:07，StartedAt 变成 20:55；main.log 里一条 start 记录都没有。
+    ### 也就是「启用」根本不调 cmd/main start，宿主侧的网关与看护全靠 status 轮询兜底。
+    ### 旧实现把「网关活着」当成整体健康就直接 return，于是网关在、看护永远缺失：
+    ### 卡启动自愈、agent 断线重连、信令端口巡检、临时容器清理全部不生效，
+    ### 用户感觉「刚启用时好、过一会儿又坏」。这里把看护拆成独立判据单独保活。
+    """
+    _pids = _boot_guard_pids()
+    _want = None
+    try:
+        _want = pwd.getpwnam(_pkg_user_name()).pw_uid
+    except Exception:
+        _want = None
+    if _pids:
+        ### 身份纠正：历史版本可能已把看护起成系统身份。以系统身份运行的 status
+        ### 有能力停掉它，停完按降权路径重起（见 _spawn_backend），宿主不再留 root 常驻。
+        _bad = [p for p, u in _pids if u == 0 and _want not in (None, 0) and os.geteuid() == 0]
+        if not _bad:
+            ### 3.9.9-r42：脚本比进程新 → 说明脚本被热更新过（排障/修复），
+            ### 运行中的实例仍是旧代码。这里主动重启一次让新代码生效。
+            ### 只比一次（重启后进程启动时间必然晚于脚本 mtime），不会反复重启。
+            ### 容差 5 秒：避开「部署脚本后立刻 pid 被回收」这类毫秒级时序。
+            try:
+                _bgm = os.path.getmtime(os.path.join(APP_DEST, "scripts", "boot_guard.sh"))
+                _up = float(open("/proc/uptime").read().split()[0])
+                _newer = False
+                for _p, _u in _pids:
+                    try:
+                        with open("/proc/%d/stat" % _p) as _pf:
+                            _fld = _pf.read().split()
+                        _st = float(_fld[21]) / float(os.sysconf("SC_CLK_TCK"))
+                        _started = time.time() - _up + _st
+                    except Exception:
+                        continue
+                    if _bgm > _started + 5:
+                        _newer = True
+                        break
+                if _newer:
+                    for _p, _u in _pids:
+                        try:
+                            os.kill(_p, signal.SIGKILL)
+                        except OSError:
+                            pass
+                    try:
+                        os.remove(os.path.join(VAR_DIR, "boot_guard.pid"))
+                    except OSError:
+                        pass
+                    log("看护脚本已更新 → 重启看护以加载新代码")
+                else:
+                    return
+            except Exception:
+                return
+        else:
+            for _p in _bad:
+                try:
+                    os.kill(_p, signal.SIGKILL)
+                    log("看护以系统身份运行（pid %d）→ 已停止，改以包用户重新补起" % _p)
+                except OSError:
+                    pass
+            try:
+                os.remove(os.path.join(VAR_DIR, "boot_guard.pid"))
+            except OSError:
+                pass
+    _stamp = os.path.join(VAR_DIR, ".bg_heal_at")
     try:
         _last = int((open(_stamp).read().strip() or "0"))
     except Exception:
@@ -175,23 +381,89 @@ def ensure_gateway_quiet():
         open(_stamp, "w").write(str(int(time.time())))
     except Exception:
         pass
-    log("状态检查：容器在运行但网关缺失 → 补起网关与看护（按包用户身份）")
-    _bin = gw_binary()
-    if _bin:
-        _p = _spawn_as_pkg([_bin, "start"], cwd=APP_DEST)
-        if _p is None:
-            log("网关补起失败：无法降权")
     _bg = os.path.join(APP_DEST, "scripts", "boot_guard.sh")
-    if os.path.exists(_bg):
-        ### 3.9.9-r28：后端看护优先交给 systemd（root），它才起得来被停掉的容器。
-        if _start_guard_service():
-            log("后端看护已由 systemd 拉起（状态检查触发）")
-        else:
+    if not os.path.exists(_bg):
+        return
+    try:
+        _spawn_backend(["bash", _bg, "start"], cwd=APP_DEST)
+        log("状态检查：容器在运行但看护缺失 → 已补起 boot_guard")
+    except Exception as e:
+        log("状态检查补起看护失败：%r" % (e,))
+
+
+def _net_exists(name):
+    r = run("docker network ls --format '{{.Name}}' | grep -qx '%s' && echo yes" % name, timeout=10)
+    return bool(r and b"yes" in (r.stdout or b""))
+
+
+def _ensure_lan_network():
+    """3.9.9-r47：把被「停用」连带删掉的局域网网络补回来。
+
+    ### 实测 2026-11-18 21:53（这台 NAS，浏览器点启用后连续采样 4 分钟）：
+    ###   · 点「启用」后容器一个都没起来，`docker compose up` 直接报
+    ###     failed to set up container networking: network <id> not found
+    ###   · 原因是飞牛的「停用」会走 compose down，把 macvlan 网络 androidemu_lan 一起删掉；
+    ###     而容器配置里存的是旧的 NetworkID，网络重建后 ID 也变了，旧容器仍然起不来
+    ###     （必须删掉重建）。
+    ###   · 现象就是用户说的「停用再启用后一直转圈 / docker 不可用」，只能靠手工重建网络救。
+    ### 这里每轮 status 检查一次（一次 docker network ls，开销可忽略）：
+    ###   网络缺失 → 用 lan_bridge.sh setup 重建 → 删掉引用旧 NetworkID 的容器，
+    ###   让飞牛随后的 compose start / 我们的自愈能重新创建。
+    ### 容器正在运行时绝不动（避免把正常服务打断）。
+    """
+    if not os.path.exists(os.path.join(VAR_DIR, "lan_bridge.conf")):
+        return False
+    if _net_exists("androidemu_lan"):
+        return False
+    _lb = os.path.join(APP_DEST, "scripts", "lan_bridge.sh")
+    if not os.path.exists(_lb):
+        return False
+    _r = run("docker ps --filter name=androidemu --format '{{.Names}}'", timeout=10)
+    _running = bool(_r and (_r.stdout or b"").strip())
+    log("状态检查：局域网(macvlan)网络缺失（停用时的 compose down 会删掉它）→ 重建")
+    run("TRIM_APPDEST=%s TRIM_PKGVAR=%s bash %s setup" % (APP_DEST, VAR_DIR, _lb), timeout=120)
+    if not _net_exists("androidemu_lan"):
+        ### OVS 网卡或不支持 macvlan 时 setup 会自行跳过（保持 NAT），这里不必再处理
+        log("局域网网络不可用（网卡不支持或为 OVS）→ 保持默认网络，不影响使用")
+        return False
+    if _running:
+        ### 容器还在跑：直接接回新网络，不打断服务（不强杀容器）
+        run("TRIM_APPDEST=%s TRIM_PKGVAR=%s bash %s attach" % (APP_DEST, VAR_DIR, _lb), timeout=60)
+        log("已重建局域网网络并接回运行中的容器")
+        return True
+    ### 容器不在跑：它记的还是旧 NetworkID，必须删掉，否则 compose 起容器仍报 network not found
+    run("docker ps -a --format '{{.Names}}' | grep -E '^androidemu-(android|webrtc)$' "
+        "| xargs -r docker rm -f", timeout=60)
+    log("已重建局域网网络并清掉引用旧网络的容器（下次启动会重新创建）")
+    return True
+
+
+def ensure_gateway_quiet():
+    """**网关缺失时补起网关；看护独立保活**，成功与否都不影响调用方返回值。
+    ### 3.9.9-r26：这是开机后唯一会被飞牛周期性触发的入口（它只轮询 status，不调 start）。
+    ### NAS 重启后安卓容器会被 docker 自己拉起来，而网关与 boot_guard 属宿主进程、没人启动，
+    ### 于是 app.sock 变成关机前的僵尸 → 飞牛反代 502 Bad Gateway，等多久都不会好。
+    ### 这里 30 秒防抖，避免 status 被高频调用时反复 spawn。
+    """
+    if not _gateway_alive():
+        _stamp = os.path.join(VAR_DIR, ".gw_heal_at")
+        try:
+            _last = int((open(_stamp).read().strip() or "0"))
+        except Exception:
+            _last = 0
+        if time.time() - _last >= 30:
             try:
-                _spawn_backend(["bash", _bg, "start"], cwd=APP_DEST)
-                log("开机守护已补起（非 systemd 路径）")
-            except Exception as e:
-                log("开机守护补起失败：%r" % (e,))
+                open(_stamp, "w").write(str(int(time.time())))
+            except Exception:
+                pass
+            log("状态检查：容器在运行但网关缺失 → 补起网关与看护（按包用户身份）")
+            _bin = gw_binary()
+            if _bin:
+                _p = _spawn_as_pkg([_bin, "start"], cwd=APP_DEST)
+                if _p is None:
+                    log("网关补起失败：无法降权")
+    ### 3.9.9-r41：网关与看护是两个独立进程，不能因为网关活着就跳过看护
+    _ensure_boot_guard_quiet()
 
 
 def start_gateway():
@@ -403,9 +675,14 @@ def heal_var_perm():
         pw = pwd.getpwnam("docker-androidemu")
     except KeyError:
         return
-    if os.geteuid() != 0:
-        return
+    ### 3.9.9-r40：原来非 root 直接 return，于是「飞牛以包用户调用 start」这条
+    ### 最常见的路径上，属主污染永远修不掉。包用户确实不能 chown，但可以把
+    ### 自己写不进去的日志/锁文件改名让路（同目录改名只需目录写权限），
+    ### 后续脚本再创建时属主自然就是包用户 —— 实测这就是看护起不来的根因
+    ### （boot_guard 的 nohup 重定向打不开日志 → 巡检进程当场退出、无任何提示）。
+    _is_root = (os.geteuid() == 0)
     fixed = 0
+    unstuck = 0
     try:
         names = os.listdir(VAR_DIR)
     except OSError:
@@ -422,11 +699,23 @@ def heal_var_perm():
             continue
         if st.st_uid == pw.pw_uid and st.st_gid == pw.pw_gid:
             continue
-        try:
-            os.chown(p, pw.pw_uid, pw.pw_gid)
-            fixed += 1
-        except OSError:
-            pass
+        if _is_root:
+            try:
+                os.chown(p, pw.pw_uid, pw.pw_gid)
+                fixed += 1
+            except OSError:
+                pass
+        else:
+            ### 不是自己不可写就不用管（例如组权限已放开）
+            if os.access(p, os.W_OK):
+                continue
+            try:
+                os.rename(p, "%s.stale.%d" % (p, int(time.time())))
+                unstuck += 1
+            except OSError:
+                pass
+    if unstuck:
+        log("已让路 %d 个当前身份不可写的日志/锁文件（原属主非本应用账号，改名后由脚本重建）" % unstuck)
     if fixed:
         log("已纠正 var 下 %d 个日志/锁/标记文件的属主（原为系统账号，普通用户无法写入）" % fixed)
 
@@ -438,6 +727,9 @@ def heal_var_perm():
     # 身份，不应被宿主侧纠正；其余目录条目数很少，走一遍成本可忽略。
     _pair = (pw.pw_uid, pw.pw_gid)
     fixed2 = 0
+    ### 下面整段依赖 chown，非 root 身份跑只会白抛一串 PermissionError，直接跳过
+    if not _is_root:
+        return
     try:
         for _base, dirs, files in os.walk(VAR_DIR):
             keep = []
@@ -458,7 +750,9 @@ def heal_var_perm():
                         pass
             dirs[:] = keep
             for f in files:
-                p = os.path.join(root, f)
+                ### 3.9.9-r40：这里原来写的是 os.path.join(root, f)，而循环变量叫 _base ——
+                ### root 从未定义，一旦以系统身份执行到本段必抛 NameError，整个 start 中断。
+                p = os.path.join(_base, f)
                 try:
                     st = os.lstat(p)
                 except OSError:
@@ -542,6 +836,11 @@ def _wait_docker(max_wait=300):
 
 def start():
     log("=== 启动 androidemu 3.9.8 ===")
+    ### 3.9.9-r50：用户点「启用」→ 清掉持久停用标记，否则自愈/开机自启会一直被挡住。
+    try:
+        os.remove(os.path.join(VAR_DIR, ".app_disabled"))
+    except OSError:
+        pass
     _wait_docker()
     ### 3.9.9-r25：快速恢复路径 —— NAS 重启后最常见的就是「容器被 docker 自己拉起、
     ### 网关和看护没起」。这种状态下走完整启动流程（heal → compose up → 等 boot）
@@ -550,11 +849,9 @@ def start():
     try:
         _ps = run("docker ps --filter name=androidemu-android --format '{{.Names}}'", timeout=10)
         _cn = (_ps.stdout or b"").decode("utf-8", "replace") if _ps else ""
-        _gw = run("ps -eo args 2>/dev/null | grep -F '%s/server/gateway' "
-                  "| grep -E 'gateway(_amd64|_arm64) (supervise|serve)' | grep -v grep" % APP_DEST,
-                  timeout=10)
-        _gwn = (_gw.stdout or b"").decode("utf-8", "replace") if _gw else ""
-        if "androidemu-android" in _cn and not _gwn.strip():
+        ### 3.9.9-r41：判活复用 _gateway_alive()，它已处理 /vol1/@appcenter 与
+        ### /var/apps/.../target 两个路径别名（旧写法只 grep $APP_DEST，别名不同就误判缺失）
+        if "androidemu-android" in _cn and not _gateway_alive():
             log("快速恢复：安卓容器已在运行，只缺网关/看护 → 直接补齐，不重建容器")
             start_gateway()
             _bg = os.path.join(APP_DEST, "scripts", "boot_guard.sh")
@@ -661,6 +958,16 @@ def start():
     # 3.9.0：数据卷为 external，启动前幂等补建（缺失时 compose 会直接报错）
     run("docker volume create androidemu-data >/dev/null 2>&1; "
         "docker volume create androidemu-webrtc-data >/dev/null 2>&1", timeout=30)
+
+    # 3.9.9-r65：**网关必须最先起来**。
+    # 实测 2026-11-20 22:10（用户停用→启用）：启用流程里前面要补建容器、跑
+    # tune_resources / runtime_profile / runtime_guard / gpu_release / app_process_caps
+    # 六个脚本，同步耗时几十秒；网关排在最后才启动，这段时间 app.sock 不存在，
+    # 飞牛 nginx 直接回纯文字「Bad Gateway」，用户只能反复关开窗口碰运气。
+    # 网关自身在 8443 不通时会返回「正在安装/启动」的等待页（statusPageHTML），
+    # 所以只要它先起，飞牛入口立刻可用，后面慢什么都在等待页里等着即可。
+    start_gateway()
+
     _tune = os.path.join(APP_DEST, "scripts", "tune_resources.sh")
     if os.path.exists(_tune):
         run("bash '%s' '%s'" % (_tune, COMPOSE), timeout=30)
@@ -696,8 +1003,7 @@ def start():
 
     # 3.9.8：宿主 udev 放权规则已取消（放权在容器内完成，见 scripts/gpu_release.sh）
 
-    # 启动网关服务
-    start_gateway()
+    # 网关已在前面优先拉起（3.9.9-r65），此处不再重复调用
 
     # 自动部署云手机 Agent 到安卓容器（幂等，已运行则跳过）
     agent_script = os.path.join(APP_DEST, "scripts", "agent_autodeploy.sh")
@@ -719,10 +1025,26 @@ def start():
     boot_guard = os.path.join(APP_DEST, "scripts", "boot_guard.sh")
     if os.path.exists(boot_guard):
         try:
-            subprocess.Popen(["bash", boot_guard, "start"],
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                             cwd=APP_DEST, start_new_session=True)
-            log("开机守护已启动（boot_guard.sh）")
+            _bgp = _spawn_backend(["bash", boot_guard, "start"], cwd=APP_DEST)
+            ### 3.9.9-r40：boot_guard.sh start 会自检「巡检进程是否真的活了」并以
+            ### 返回码告知结果（日志不可写时它会立刻失败）。这里必须把结论写进主日志，
+            ### 而不是无条件打印「已启动」—— 历史事故就是无条件打印，实际一个巡检
+            ### 进程都没有，所有自愈静默失效，用户只觉得「过一会儿又坏了」。
+            try:
+                if _bgp is None:
+                    _bgrc = -1
+                else:
+                    _bgp.wait(timeout=12)
+                    _bgrc = _bgp.returncode
+            except Exception:
+                _bgrc = 0
+            ### 3.9.9-r41：用 _boot_guard_alive()（/proc argv 精确比对）代替 ps|grep，
+            ### 免得两个路径别名 / grep 模式串自匹配造成误判。
+            if _boot_guard_alive():
+                log("开机守护已常驻（boot_guard.sh supervise）")
+            else:
+                log("警告：开机守护未常驻（返回码 %s），卡启动/agent 断线等自愈将失效；"
+                    "请检查 %s/boot_guard.log 是否可写" % (_bgrc, VAR_DIR))
         except Exception as e:
             log("开机守护启动失败：%r" % (e,))
 
@@ -739,24 +1061,78 @@ def start():
         except Exception as e:
             log("GMS安装脚本启动失败：%r" % (e,))
 
-    # 3.9.2 补：启用时把画面服务拉起来 —— 停用（stop）会把 webrtc 容器一起停掉，
-    # 而启用路径只创建安卓容器；实测「停用→启用」后安卓正常开机、webrtc 容器停在
-    # Exited，8443 一直不监听、画面打不开。这里幂等拉起：容器还在就 start，不在就 compose up。
-    if os.path.exists(COMPOSE):
-        run("docker start androidemu-webrtc >/dev/null 2>&1 || "
-            "docker compose --project-name androidemu -f '%s' up -d webrtc >/dev/null 2>&1" % COMPOSE,
-            timeout=180)
-        log("画面服务（webrtc）已拉起")
+    # 3.9.9：画面服务已改为宿主内置进程（fncast），不再有 webrtc 容器。
+    # 启用时幂等拉起：已在跑就跳过，未跑则起到 ports.conf 的 WEB_PORT 上。
+    _fc = os.path.join(APP_DEST, "scripts", "fncast_daemon.sh")
+    if os.path.exists(_fc):
+        run("TRIM_PKGVAR='%s' TRIM_PKGDEST='%s' TRIM_APPDEST='%s' bash '%s' start >/dev/null 2>&1"
+            % (VAR_DIR, APP_DEST, APP_DEST, _fc), timeout=60)
+        log("画面服务（内置投屏进程）已拉起")
 
     # ADB 转发
     adb_script = os.path.join(APP_DEST, "scripts", "redroid_adb_forward.sh")
     if os.path.exists(adb_script):
         subprocess.Popen(["bash", adb_script, "install"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
+    ### 3.9.9-r70：启用返回前等容器与画面服务就绪（同 install_callback）。
+    ### 停用→启用后容器重新开机要 30-60 秒，原逻辑打完「启动完成」就 return，
+    ### 飞牛放行入口、用户点进去撞上「安卓系统正在启动」页，看着像崩溃。
+    ### 等到 boot_completed=1 且 8443=200 再返回；上限 100 秒，超时照常放行
+    ### （网关等待页兜底），绝不卡住启用流程。
+    import time as _t
+    for _i in range(50):
+        _boot = run("docker exec androidemu-android getprop sys.boot_completed 2>/dev/null | tr -d '\\r\\n '", timeout=6)
+        _boot_s = (_boot.stdout or b"").decode("utf-8", "replace").strip() if _boot is not None else ""
+        _boot_ok = _boot_s == "1"
+        # 3.9.9：内置投屏进程走明文 HTTP，端口取 ports.conf 的 WEB_PORT
+        _wp = "18445"
+        try:
+            with open(os.path.join(VAR_DIR, "ports.conf")) as _pf:
+                for _ln in _pf:
+                    if _ln.startswith("WEB_PORT="):
+                        _v = _ln.strip().split("=", 1)[1]
+                        if _v.isdigit():
+                            _wp = _v
+                        break
+        except Exception:
+            pass
+        _http = run("curl -s -o /dev/null -w '%{http_code}' --max-time 2 http://127.0.0.1:%s/ 2>/dev/null" % _wp, timeout=5)
+        _http_s = (_http.stdout or b"").decode("utf-8", "replace").strip() if _http is not None else ""
+        _http_ok = _http_s == "200"
+        if _boot_ok and _http_ok:
+            log("入口放行前已就绪（安卓 boot 完成 + 画面服务 200）")
+            break
+        _t.sleep(2)
+    else:
+        log("等待就绪达上限（100s）仍差一点，放行入口由网关等待页兜底（启用不失败）")
+
     log("启动完成")
 
 def stop():
     log("=== 停止 androidemu ===")
+    ### 3.9.9-r41：**先把「用户主动停用」标记落盘，再动任何进程/容器**。
+    ### 标记内容是当前 boot_id，与 boot_guard 的 .user_stopped 完全同一套语义：
+    ###   · 同一次开机内有效 → 看护与 status 自愈都不得把容器拉回来；
+    ###   · 重启后 boot_id 变化 → 自动失效，恢复正常自愈。
+    ### 历史事故：停用瞬间看护还没轮到巡检（60 秒一轮），容器被当成「异常停止」
+    ### 又拉回来，表现成「点了停用，容器自己又起来了」。这里在入口处堵掉这个窗口。
+    try:
+        with open(os.path.join(VAR_DIR, ".user_stopped"), "w") as _uf:
+            _uf.write(_boot_id())
+    except Exception as e:
+        log("写停用标记失败：%r" % (e,))
+    ### 3.9.9-r50：再写一份「持久停用」标记（不带 boot_id，重启后仍有效）。
+    ### 开机自启脚本 boot_start.sh 与看护都认它，避免「停用 → 重启 → 又被拉起来」。
+    try:
+        with open(os.path.join(VAR_DIR, ".app_disabled"), "w") as _df:
+            _df.write(_boot_id())
+    except Exception as e:
+        log("写持久停用标记失败：%r" % (e,))
+    ### 撤掉「希望运行」标记：重启后 status 不再自动把容器拉起来
+    try:
+        os.remove(os.path.join(VAR_DIR, ".want_running"))
+    except OSError:
+        pass
     ### 3.9.4 加固：先停看护类进程，最后再停容器。
     ### 原顺序是「compose stop（最多 60 秒）→ 再杀看护」，容器在停机过程中会短暂
     ### 处于 stopping/exited，boot_guard 与 webrtc_watchdog 仍活着就会把它重新拉起，
@@ -764,6 +1140,13 @@ def stop():
     stop_gateway()
     stop_daemon()
     stop_supervisor()
+    ### 3.9.9：内置投屏进程不在 compose 里，必须单独停 —— 否则 8443 仍被占用，
+    ### 表现为「停用了但画面端口还开着」。先优雅停（写 exit=143 状态），
+    ### 供 boot_guard 判定「这是用户停用，不要自动拉起」。
+    _fc_stop = os.path.join(APP_DEST, "scripts", "fncast_daemon.sh")
+    if os.path.exists(_fc_stop):
+        run("TRIM_PKGVAR='%s' TRIM_PKGDEST='%s' TRIM_APPDEST='%s' bash '%s' stop >/dev/null 2>&1"
+            % (VAR_DIR, APP_DEST, APP_DEST, _fc_stop), timeout=30)
     ### 3.9.2 修正：停用后仍有守护残留在宿主（实测 gateway/audio_fix/fix_keystore 三个
     ### 进程照跑）。容器虽已停、端口已断，但进程占内存、且下次启用会出现双实例互相干扰。
     ### 这里按「命令行同时含本应用路径与脚本名」精确清理，避免误杀别家同名脚本。
@@ -823,13 +1206,48 @@ def status():
     ###   · 顺手检查网关，缺失就以包用户身份补起（ensure_gateway_quiet，30 秒防抖）。
     ###     status 是开机后唯一被周期性调用的入口，也是唯一能做自愈的位置。
     """
+    ### 3.9.9-r47：**必须先补网络**。飞牛「停用」走 compose down 会把 macvlan 网络
+    ### androidemu_lan 一起删掉，再点「启用」时容器配置里的 NetworkID 已失效 →
+    ### compose start 报 network not found，容器永远起不来（实测 21:53 启用后 4 分钟无容器）。
+    ### 停用期间每轮 status 都会补一次，保证用户随时点启用都能成功。
+    try:
+        _ensure_lan_network()
+    except Exception as e:
+        log("状态检查补网络异常：%r" % (e,))
     result = run("docker ps --filter name=androidemu --format '{{.Names}}'", timeout=10)
     if not (result and b"androidemu-android" in result.stdout):
         ### 3.9.9-r29：装完到容器建出来之间正在下镜像，别让飞牛把这当成「没运行」
         if _image_pulling():
             log("状态检查：容器尚未创建，但镜像仍在后台拉取 → 视为「准备中」")
             sys.exit(0)
+        ### 3.9.9-r41：容器不在运行时不再一味 exit(3) 干等 —— 分三种情况处理：
+        ###   ① 用户主动停用（.user_stopped 记的是本轮 boot_id）→ 尊重，谁都不许拉；
+        ###   ② 从没启用过（无 .want_running）→ 不擅自动；
+        ###   ③ 其余（重启后 docker 没把容器带起来 / 容器被删 / 上次 up 失败）→
+        ###      后台自愈：容器还在就 compose start，不在就先拉镜像再创建。
+        ### 返回值仍按容器实际状态给（不在运行 = 3），飞牛状态机语义不变，
+        ### 不会重演 r25「一直转启用中」的死锁。
+        if _user_stopped_flag():
+            sys.exit(3)
+        if not os.path.exists(os.path.join(VAR_DIR, ".want_running")):
+            sys.exit(3)
+        try:
+            _selfheal_down()
+        except Exception as e:
+            log("状态检查自愈异常：%r" % (e,))
         sys.exit(3)
+    ### 容器在跑 = 用户希望它跑：把「希望运行」标记补回来，
+    ### 这样以后即使容器异常停止/被清理，status 也有依据去自愈（stop 会删掉它）。
+    try:
+        open(os.path.join(VAR_DIR, ".want_running"), "w").close()
+    except Exception:
+        pass
+    ### 同时清掉停用标记 —— 容器都在跑了，说明用户已经重新启用。
+    ### 不清的话，下次容器异常停止时 _user_stopped_flag() 会误判成「用户停用」而不自愈。
+    try:
+        os.remove(os.path.join(VAR_DIR, ".user_stopped"))
+    except OSError:
+        pass
     try:
         ensure_gateway_quiet()
     except Exception as e:
@@ -845,5 +1263,14 @@ if __name__ == "__main__":
     elif action == "status":
         status()
     else:
+        ### 3.9.9-r49：飞牛在不同版本里可能传非标准动作（重启后网关迟迟不起，
+        ### 需要确认它到底调了什么）。这里先记一条日志，再按「只在缺失时补起
+        ### 网关/看护」做一次自愈（不重建容器、不改启动架构），返回值保持原样。
+        log("收到未知动作：%s（按状态自愈处理，不重建容器）" % (action,))
+        try:
+            ensure_gateway_quiet()
+            _ensure_boot_guard_quiet()
+        except Exception as e:
+            log("未知动作自愈异常：%r" % (e,))
         print("用法：%s {start|stop|status}" % sys.argv[0])
         sys.exit(1)

@@ -14,11 +14,13 @@ for i in $(seq 1 60); do
     sleep 2
 done
 
-# 1. 调高lmkd阈值（原阈值最高仅315MB，对大内存系统过于激进）
+# 1. 设置渐进式 lmkd 阈值。
 # 格式: minfree_pages:oom_adj_score，1页=4KB
-# 新阈值: 512MB,768MB,1024MB,1280MB,2048MB,3072MB
-echo "[optimize_boot] 调高lmkd阈值..."
-docker exec "$CONTAINER" setprop sys.lmk.minfree_levels "131072:0,196608:100,262144:200,327680:250,524288:900,786432:950" 2>/dev/null || true
+# 旧值最高达到 3GB，而低配 NAS 的容器上限约 4GB；抖音等大应用会在尚有大量
+# 可用内存时被提前回收并重载，表现为滑动顿挫、画面跟不上，内存曲线也会周期跳变。
+# 改成 64/96/128/192/256/384MB，只在真实压力下逐级回收后台进程。
+echo "[optimize_boot] 设置渐进式 lmkd 阈值..."
+docker exec "$CONTAINER" setprop sys.lmk.minfree_levels "16384:0,24576:100,32768:200,49152:250,65536:900,98304:950" 2>/dev/null || true
 
 # 2. 提升system_server和surfaceflinger优先级
 echo "[optimize_boot] 提升关键进程优先级..."

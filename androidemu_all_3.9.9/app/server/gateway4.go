@@ -456,7 +456,7 @@ func findServiceEnd(lines []string, start int) int {
 
 // ---------------------------------------------------------------- main
 
-func main() {
+func gatewayMain() {
 	action := "serve"
 	if len(os.Args) > 1 {
 		action = os.Args[1]

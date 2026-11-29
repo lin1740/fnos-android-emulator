@@ -78,15 +78,26 @@ fi
 
 ### UDP 试绑定探测：输出被占用的端口（每行一个）；python3 不可用时退回 ss
 probe_occupied(){
-    local lohi="$1" lohi_min="${1%-*}" lohi_max="${1#*-}"
-    if command -v python3 >/dev/null 2>&1; then
-        python3 - "$lohi_min" "$lohi_max" "$OWN_PORTS" <<'PY'
+    local lo="${1%-*}" hi="${1#*-}"
+    ### 3.9.9-r53：**双路判定**。
+    ### 只用 UDP 试绑定不可靠 —— 2026-11-19 实测：占用者（nc / docker-proxy / upnp_service）
+    ### 若设了 SO_REUSEADDR，第二个 socket 仍能 bind 成功，于是被判「无冲突」；
+    ### 结果开机撞端口时 turn_ports 不动，webrtc 整段映射失败起不来。
+    ### 现在 ss 先扫（能看到所有已绑定端口），再用试绑定补漏，取并集。
+    {
+        ### 2026-11-19 修正：ss 的本地地址在第 4 列（旧代码取第 5 列，取到的是对端 "*"），
+        ### 所以这条判据历史上从来没命中过。改成按端口逐个匹配整行，v4/v6 都能覆盖。
+        _ssu=$(ss -uln 2>/dev/null)
+        _p=$lo
+        while [ "$_p" -le "$hi" ]; do
+            printf '%s\n' "$_ssu" | grep -qE "[:.]$_p[[:space:]]" && echo "$_p"
+            _p=$((_p + 1))
+        done
+        if command -v python3 >/dev/null 2>&1; then
+            python3 - "$lo" "$hi" <<'PY'
 import socket, sys
 a, b = int(sys.argv[1]), int(sys.argv[2])
-own = set(int(x) for x in sys.argv[3].split() if x.isdigit())
 for p in range(a, b + 1):
-    if p in own:
-        continue
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         s.bind(("0.0.0.0", p))
@@ -95,15 +106,13 @@ for p in range(a, b + 1):
     finally:
         s.close()
 PY
-        return
-    fi
-    ### 兜底：ss 里排除本容器端口后取监听者（docker-proxy 归属无法区分，保守视为占用）
-    ss -uln 2>/dev/null | awk -v a="$lohi_min" -v b="$lohi_max" -v own="$OWN_PORTS" '
-        NR>1 { n=split($5,f,":"); p=f[n]+0; if (p>=a && p<=b) print p }
-    ' | while read -r p; do
+        fi
+    } | while read -r p; do
+        case "$p" in ''|*[!0-9]*) continue ;; esac
+        ### 排除本容器自己已发布的端口（运行中才会出现在 ss 里）
         case " $OWN_PORTS " in *" $p "*) continue ;; esac
         echo "$p"
-    done | sort -u
+    done | sort -n -u
 }
 
 OCCUPIED="$(probe_occupied "${MIN}-${MAX}" | tr '\n' ' ' | sed 's/ *$//')"

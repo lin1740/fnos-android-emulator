@@ -67,6 +67,20 @@ for T in $TARGETS; do
     log "已禁用版本检查弹窗: $C:$T"
 done
 
+### 3.9.9-r67：有活跃投屏客户端时，绝不重启容器 —— 重启会直接掐断用户的画面，
+### 代价远大于"弹窗晚一点消失"。改 stamp 让下一轮（无连接时）再重启生效。
+_active_clients=0
+for _AC2 in androidemu-android cloudphone-android; do
+    [ "$(docker inspect -f '{{.State.Running}}' "$_AC2" 2>/dev/null)" = "true" ] || continue
+    _n=$(docker exec "$_AC2" sh -c 'grep -ac "state: connected" /data/local/tmp/agent.log 2>/dev/null' 2>/dev/null | tr -d '\r\n ')
+    _d=$(docker exec "$_AC2" sh -c 'grep -ac "state: disconnected\|state: closed\|state: failed" /data/local/tmp/agent.log 2>/dev/null' 2>/dev/null | tr -d '\r\n ')
+    [ -n "$_n" ] && [ "$_n" -gt 0 ] && [ "${_n:-0}" -gt "${_d:-0}" ] && _active_clients=$((_active_clients+1))
+done
+if [ "$_active_clients" -gt 0 ]; then
+    log "检测到活跃投屏客户端（$_active_clients），跳过重启以免掐断画面，下一轮巡检再生效"
+    exit 0
+fi
+
 log "重启容器使前端生效..."
 echo "$_CID $(date +%s)" > "$STAMP" 2>/dev/null || true
 docker restart "$C" >/dev/null 2>&1

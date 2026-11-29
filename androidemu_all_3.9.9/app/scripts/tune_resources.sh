@@ -4,7 +4,9 @@
 ### 【为什么需要】
 ### 固定写死「3 核 / 5G」在高配机器上会白白限死性能（用户以为很卡），
 ### 在低配机器上又拦不住跑飞。这里按宿主真实硬件计算：
-###   · 安卓容器 CPU = max(2, 核数-1) —— 给宿主留 1 核，双核及以下等于不限制
+###   · 安卓容器 CPU：双核及以下全部可用；4 核机器给 3.5 核；其余给宿主留 1 核。
+###     4 核是国内入门 NAS 的常见档位，固定只给 3 核会让前台应用与软件编码争抢，
+###     但给满 4 核又会饿住 Docker/网关，所以使用 3.5 核折中。
 ###   · 安卓容器内存 = min(70% 总内存, 总内存-1.5G)，夹在 [2G, 12G]
 ###     （上限 12G：安卓实际用不到更多；下限/预留保证宿主不被拖死）
 ###   · 进程数上限按内存档位 4096 / 8192 / 16384，防 fork 炸弹
@@ -27,9 +29,11 @@ case "$MEM_MB" in ''|*[!0-9]*) MEM_MB=0 ;; esac
 
 ### 安卓容器
 if [ "$NCPU" -le 2 ]; then
-    A_CPU="$NCPU"                       # 双核及以下：不限制（等于全部可用）
+    A_CPU="$NCPU.0"                     # 双核及以下：不限制（等于全部可用）
+elif [ "$NCPU" -eq 4 ]; then
+    A_CPU="3.5"                         # 给软件编码/高负载应用半核余量，宿主仍留半核
 else
-    A_CPU=$((NCPU - 1))                 # 给宿主留 1 核
+    A_CPU="$((NCPU - 1)).0"             # 给宿主留 1 核
 fi
 
 if [ "$MEM_MB" -gt 0 ]; then
@@ -68,7 +72,7 @@ _edit_res() {
     local GWBIN="$APP_DIR/server/gateway_amd64"
     [ "$(uname -m 2>/dev/null)" = "aarch64" ] && GWBIN="$APP_DIR/server/gateway_arm64"
     [ -x "$GWBIN" ] || return 1
-    "$GWBIN" editcompose "$C" set-scalar redroid cpus "\"$A_CPU.0\"" >/dev/null 2>&1 || return 1
+    "$GWBIN" editcompose "$C" set-scalar redroid cpus "\"$A_CPU\"" >/dev/null 2>&1 || return 1
     [ "$A_MEM" -gt 0 ] && "$GWBIN" editcompose "$C" set-scalar redroid mem_limit "${A_MEM}m" >/dev/null 2>&1 || return 1
     "$GWBIN" editcompose "$C" set-scalar redroid pids_limit "$A_PIDS" >/dev/null 2>&1 || return 1
     "$GWBIN" editcompose "$C" set-scalar webrtc cpus "\"$W_CPU.0\"" >/dev/null 2>&1 || return 1
@@ -86,7 +90,7 @@ awk -v acpu="$A_CPU" -v amem="$A_MEM" -v apids="$A_PIDS" \
     svc = $1; sub(/:.*/, "", svc)
 }
 /^[[:space:]]*cpus:/ {
-    if (svc == "redroid")      { print "    cpus: \"" acpu ".0\""; next }
+    if (svc == "redroid")      { print "    cpus: \"" acpu "\""; next }
     if (svc == "webrtc")       { print "    cpus: \"" wcpu ".0\""; next }
 }
 /^[[:space:]]*mem_limit:/ {

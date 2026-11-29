@@ -26,7 +26,7 @@ esac
 set +e
 
 APP_DIR="${TRIM_APPDEST:-/vol1/@appcenter/androidemu}"
-VAR_DIR="${TRIM_PKGVAR:-/vol1/@appdata/androidemu/var}"
+VAR_DIR="${TRIM_PKGVAR:-/var/apps/androidemu/var}"
 RUN_USER="${TRIM_RUN_USERNAME:-docker-androidemu}"
 CT="androidemu-android"
 ART="$APP_DIR/hwenc/artifacts/android11-hidl"
@@ -165,6 +165,19 @@ detect() {
     _ARCH=$(uname -m 2>/dev/null)
     _WHY=""
     _HINT=""
+
+    # Kaveri + radeon 内核驱动在本应用完整编解码链路中实测发生不可终止的 GPU 等待。
+    # 按 PCI 设备与驱动组合限制，保留其它 AMD/Intel 设备的能力探测。
+    local _node _vendor _device _driver
+    for _node in /sys/class/drm/renderD*/device; do
+        _vendor=$(cat "$_node/vendor" 2>/dev/null)
+        _device=$(cat "$_node/device" 2>/dev/null)
+        _driver=$(basename "$(readlink -f "$_node/driver" 2>/dev/null)")
+        if [ "$_vendor" = "0x1002" ] && [ "$_device" = "0x1313" ] && [ "$_driver" = "radeon" ]; then
+            _WHY="Kaveri 1002:1313 / radeon 编解码链路实测会挂起驱动，本机使用软件编码；GPU 界面渲染单独保留"
+            return 1
+        fi
+    done
 
     if [ "$_ARCH" != "x86_64" ]; then
         _WHY="架构 $_ARCH 无预编译产物（本组件仅 x86_64）"
@@ -466,7 +479,7 @@ daemon_start() {
         REDROID_FORGE_VAAPI_SOCKET="$SHARED/socket" \
         ${_drv:+LIBVA_DRIVER_NAME=$_drv} \
         $_extra_env \
-        "$_run_daemon" >> "$_dlog" 2>&1 < /dev/null
+        "$_run_daemon" >> "$_dlog" 2>&1 < /dev/null 7>&-
     sleep 5
 
     [ -n "$(daemon_pids | head -1)" ] || { log "daemon 启动失败"; return 1; }
@@ -1055,7 +1068,7 @@ case "$ACTION" in
             if command -v flock >/dev/null 2>&1 && ! flock -n 7 2>/dev/null; then
                 log "另一个注入流程正在运行，跳过本次 $ACTION"
                 echo "另一个注入流程正在运行，请稍后再试"
-                exit 0
+                exit 1
             fi
         fi
         case "$ACTION" in

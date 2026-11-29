@@ -1,4 +1,8 @@
 #!/bin/bash
+### FNCAST_DISABLED：3.9.9 起画面采集改用系统 screenrecord，不再启动 scrcpy-server，
+### 因此不再需要对 /system/bin/app_process64 做 bind mount 覆盖。
+### 保留脚本与调用点（避免改动 boot_guard / agent_autodeploy 的流程），此处直接退出。
+exit 0
 ### app_process_caps.sh — 让「降权后的投屏核心进程」能启动 app_process
 ###
 ### 【它解决什么问题】（2026-11-08 主 NAS 实测，Android 12）

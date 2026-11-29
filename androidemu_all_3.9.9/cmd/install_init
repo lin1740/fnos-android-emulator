@@ -36,6 +36,23 @@ _gw_stop
 ###   即使本次安装被用户取消，看护也会自行恢复巡检。
 _V_INS="${TRIM_PKGVAR:-/var/apps/androidemu/var}"
 mkdir -p "$_V_INS" 2>/dev/null || true
+### 【3.9.9-r62 采集加速】screenrecord 写文件比写管道快一倍以上，
+### 容器内写共享目录、宿主服务直接读增量；目录必须先存在且包用户可写，
+### 否则 docker 会以 root 建空目录，服务读不了文件只能回退管道。
+mkdir -p "$_V_INS/live" 2>/dev/null || true
+chmod 775 "$_V_INS/live" 2>/dev/null || true
+_PKG_UID="$(id -u docker-androidemu 2>/dev/null || echo '')"
+_PKG_GID="$(id -g docker-androidemu 2>/dev/null || echo '')"
+if [ -n "$_PKG_UID" ]; then
+    [ -n "$_PKG_GID" ] || _PKG_GID="$_PKG_UID"
+    chown -R "${_PKG_UID}:${_PKG_GID}" "$_V_INS/live" 2>/dev/null || true
+fi
+### 模板里 live 挂载写的是标准路径，非标准部署时按实际 TRIM_PKGVAR 校正
+if [ "$_V_INS/live" != "/vol1/@appdata/androidemu/live" ]; then
+    for _c in "$TRIM_APPDEST/docker/docker-compose.yaml" "$TRIM_APPDEST/app/docker/docker-compose.yaml"; do
+        [ -f "$_c" ] && sed -i "s#/vol1/@appdata/androidemu/live#$_V_INS/live#g" "$_c" 2>/dev/null || true
+    done
+fi
 date +%s > "$_V_INS/.upgrade_window" 2>/dev/null || true
 chmod 644 "$_V_INS/.upgrade_window" 2>/dev/null || true
 for _p in $(ps -eo pid,args 2>/dev/null \
@@ -149,7 +166,7 @@ fi
 ### 穿云投屏镜像永远固定在发布本包时实测适配的版本；上游发新版经我们适配后
 ### 由新应用包统一更新锁定值，用户侧永不自动跟随上游。
 : "${WEBRTC_REPO:=buutuu/scrcpy-over-webrtc}"
-: "${WEBRTC_DIGEST:=sha256:dc6e62393e0e490c79410d8b41ef32896f7a384b97077e4b5cfb9804a4bb2cdd}"
+: "${WEBRTC_DIGEST:=sha256:6707e3b292d9a3d031f8168ffd0e1e94e67d8b53018d44226813aaa474a05c07}"
 REDROID_IMAGE="$OFF_REDROID"
 echo "[$(date '+%F %T')] Android ${ANDROID_VER:-12}，将预拉取 $REDROID_IMAGE"
 androidemu_ensure_image() {
@@ -274,15 +291,6 @@ if ! androidemu_ensure_image "$CANON_REDROID" "$OFF_REDROID" "$OFF_REDROID"; the
     _ae_fail_show
     exit 1
 fi
-if ! androidemu_ensure_image "$CANON_WEBRTC" "$OFF_WEBRTC" "$OFF_WEBRTC"; then
-    {
-        echo "无法准备穿云投屏（WebRTC 云手机画面）镜像：所有加速源与 Docker Hub 官方源均不可达。"
-        echo "请检查 NAS 外网/代理或更换加速源后重试；本次安装已中止，未改动现有安装与数据。$FEEDBACK_INFO"
-        echo "若处于晚间时段（约 19:00~24:00），国际链路易拥塞、部分加速源可能限速，可改在白天或 24 点后重试（安装失败不会影响现有数据，重装即可）。"
-    } > "${TRIM_TEMP_LOGFILE:-/tmp/androidemu-install-msg.txt}" 2>/dev/null || true
-    exit 1
-fi
-
 ### 3.9.0：数据卷改为 external（卸载不再连带删除，保留数据重装可恢复）。
 ### 必须在这里（安装前检查阶段）就创建 —— 飞牛 docker-project 在安装/更新时会
 ### 先执行 compose（Network 创建 → 解析 volumes），若 external 卷不存在会直接

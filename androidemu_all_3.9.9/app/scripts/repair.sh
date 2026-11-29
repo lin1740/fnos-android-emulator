@@ -74,9 +74,7 @@ fi
 
 step "4/8 创建数据卷"
 docker volume create androidemu-data >/dev/null 2>&1
-docker volume create androidemu-webrtc-data >/dev/null 2>&1
 docker volume inspect androidemu-data >/dev/null 2>&1 && echo "[正常] androidemu-data" || { echo "[失败] androidemu-data 创建失败"; FAIL=1; }
-docker volume inspect androidemu-webrtc-data >/dev/null 2>&1 && echo "[正常] androidemu-webrtc-data" || { echo "[失败] androidemu-webrtc-data 创建失败"; FAIL=1; }
 
 step "5/8 清理本应用已停止的旧容器与空网络"
 for C in androidemu-android androidemu-webrtc; do

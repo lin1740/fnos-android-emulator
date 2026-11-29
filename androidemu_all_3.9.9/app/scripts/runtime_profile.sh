@@ -29,6 +29,9 @@ esac
 
 [ -f "$COMPOSE" ] || { echo "runtime_profile: compose 不存在：$COMPOSE"; exit 0; }
 
+# 已安装版本也移除容器伪终端，避免只更新模板而旧容器配置仍保留 TTY。
+sed -i -E 's/^([[:space:]]*)tty:[[:space:]].*$/\1tty: false/; s/^([[:space:]]*)stdin_open:[[:space:]].*$/\1stdin_open: false/' "$COMPOSE"
+
 ### 3.9.9：启动前先让局域网直连自愈 —— 容器若挂着已不可用的 macvlan 网络，
 ### 启用/升级时会在 attach 阶段直接失败（operation not supported），整个应用起不来。
 if [ -f "${APP_DIR}/scripts/lan_bridge.sh" ]; then

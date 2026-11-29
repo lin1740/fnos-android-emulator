@@ -17,13 +17,15 @@ fi
 ### 「按 digest 锁定」从未起效；安装/升级走 tag 拉取时会把镜像源上过期的 latest
 ### 拉回本地覆盖，用户会看到「发现新版本 v0.4.x（当前 v0.4.y）」。digest 内容寻址，
 ### 任何源拉到都一致，上游发新版时可用环境变量覆盖此值。
-### 3.9.9：锁到 0.4.4 多架构 index（实测内容：服务端 v0.4.4 git daa1fa8 + Agent v0.4.4，
-### created 2026-11-08T06:15Z；docker.fnnas.com 与 daocloud 两源 digest 一致）。
-### 相对 0.4.3 的可见变化：多机直连/设备抽屉重构、缩略图停流死锁根治、无硬件 Opus
-### 编码器时自动降级纯视频、iOS/微信内置浏览器播放修复。entrypoint.sh 两版逐字节相同、
-### /app 文件布局一致，本包的定制 entrypoint 无需改动。
+### 3.9.9-r56：锁到 0.4.5 多架构 index（实测内容：服务端 v0.4.5 git 4ad8182
+### build 2026-11-19T15:47Z + Agent v0.4.5 + 0.4.5 前端；created 2026-11-19T15:52Z）。
+### 0.4.4→0.4.5 服务端 Go 代码无改动（上游 26 个变更文件全在 web-app/），
+### 可见变化在前端：UI 布局检查器、设备重命名/卡片方向/侧边栏折叠、按键映射编辑器重做、
+### 连接加载动画；entrypoint.sh 新增 TURNS(5349) 段但启动方式不变，本包定制 entrypoint 仍适用
+### （已在临时容器实测跑通，服务端自报 v0.4.5）。
+### 注意：飞牛源 docker.fnnas.com 目前只有 0.4.4，按 digest 拉取会自动落到 DaoCloud。
 : "${WEBRTC_REPO:=buutuu/scrcpy-over-webrtc}"
-: "${WEBRTC_DIGEST:=sha256:dc6e62393e0e490c79410d8b41ef32896f7a384b97077e4b5cfb9804a4bb2cdd}"
+: "${WEBRTC_DIGEST:=sha256:6707e3b292d9a3d031f8168ffd0e1e94e67d8b53018d44226813aaa474a05c07}"
 COMPOSE_FILE="${TRIM_APPDEST:-/var/apps/androidemu/target}/docker/docker-compose.yaml"
 
 ### 候选加速源（2.0.81 简化）：固定顺序，不再测速排序。
@@ -274,69 +276,10 @@ ensure_redroid_image(){
 }
 
 ensure_webrtc_image(){
-    ### 3.9.4 守卫（2026-11-02 用户实测「修好又回退」的最终解法）：
-    ### 只要本机已经存在锁定版本的内容（按 RepoDigest 匹配），第一件事就是把 compose
-    ### 使用的 tag 纠正过去并直接返回 —— 不再进入任何拉取分支。
-    ### 原因：此前把 digest 判断放在拉取流程内部，一旦该分支因环境差异没走到，就会
-    ### 回退 tag 链把加速源上过期的 latest（0.4.1）拉回来覆盖，表现为「修好后过一会
-    ### 儿又变回旧版」。无条件前置 pin 让任何调用路径（安装/启用/看板一键拉取/看护）
-    ### 都不可能再回退。
-    if [ -n "${WEBRTC_DIGEST:-}" ] && [ -n "${CANON_WEBRTC:-}" ]; then
-        _pin_id=$(docker images --digests --format '{{.Digest}} {{.ID}}' 2>/dev/null \
-                    | awk -v d="$WEBRTC_DIGEST" '$1==d {print $2; exit}')
-        if [ -n "$_pin_id" ]; then
-            _canon_id=$(docker image inspect -f '{{.Id}}' "$CANON_WEBRTC" 2>/dev/null | sed 's/^sha256://' | cut -c1-12)
-            if [ "$_canon_id" != "$_pin_id" ]; then
-                docker tag "$_pin_id" "$CANON_WEBRTC" 2>/dev/null || true
-                docker tag "$_pin_id" "${OFF_WEBRTC:-buutuu/scrcpy-over-webrtc:latest}" 2>/dev/null || true
-                docker tag "$_pin_id" "${CACHE_WEBRTC:-androidemu-cache/webrtc:latest}" 2>/dev/null || true
-                logline "画面服务 tag 已纠正为锁定版本内容（$_pin_id → $CANON_WEBRTC）"
-            fi
-            return 0
-        fi
-    fi
-    ### 3.9.1：digest 锁定 —— 优先按 WEBRTC_DIGEST 精确拉取（内容与发布本包时实测一致），
-    ### 拉到后回打到 CANON tag（docker tag 的目标不允许 @digest，故用 tag 形式承载内容）。
-    ### digest 链全失败才回退旧的 tag 链（latest），保持离线/异常场景的旧行为。
-    if [ -n "${WEBRTC_DIGEST:-}" ]; then
-        ### 3.9.4 保险：先按内容摘要扫描本机全部镜像（不依赖源名探测结果）。
-        ### 此前只按「候选源名 + 仓库 + digest」逐个 inspect，若该源在当前网络下探测
-        ### 失败（被 probe_mirrors 剔除）就会漏掉本地已有的正确内容，回退 tag 链后
-        ### CANON 仍指向旧版（2026-11-02 实测：本机明明有 018ea 内容，fnnas:latest
-        ### 却一直是 0.4.1）。按 RepoDigest 全量扫描可彻底避免依赖源名。
-        _pin_id=$(docker images --digests --format '{{.Digest}} {{.ID}}' 2>/dev/null \
-                    | awk -v d="$WEBRTC_DIGEST" '$1==d {print $2; exit}')
-        if [ -n "$_pin_id" ]; then
-            docker tag "$_pin_id" "$CANON_WEBRTC" 2>/dev/null || true
-            docker tag "$_pin_id" "$OFF_WEBRTC" 2>/dev/null || true
-            logline "画面服务镜像按内容摘要命中本机（$_pin_id → $CANON_WEBRTC），锁定版本已就绪"
-            return 0
-        fi
-        _pin_re="${WEBRTC_REPO}@${WEBRTC_DIGEST}"
-        ### 本地已有同内容镜像（此前按 digest 拉过，RepoDigest 可能挂在任一镜像源名下）
-        for SRC in $(probe_mirrors) ""; do
-            if [ -n "$SRC" ]; then CAND="$SRC/$_pin_re"; else CAND="$_pin_re"; fi
-            if docker image inspect "$CAND" >/dev/null 2>&1; then
-                docker tag "$CAND" "$CANON_WEBRTC" 2>/dev/null || true
-                logline "镜像已存在（digest 锁定）：$CAND"
-                return 0
-            fi
-        done
-        ### 逐源按 digest 拉取（内容寻址，哪个源拉到都一样）
-        for SRC in $(probe_mirrors) ""; do
-            if [ -n "$SRC" ]; then CAND="$SRC/$_pin_re"; else CAND="$_pin_re"; fi
-            logline "按 digest 拉取：$CAND"
-            if pull_one "$CAND"; then
-                docker image inspect "$CAND" >/dev/null 2>&1 || continue
-                docker tag "$CAND" "$CANON_WEBRTC" 2>/dev/null || true
-                logline "镜像就绪（digest 锁定）：$CANON_WEBRTC（来源 $CAND）"
-                echo "$CAND" > "${VAR_DIR}/mirror.used" 2>/dev/null || true
-                return 0
-            fi
-        done
-        logline "按 digest 拉取失败，回退标签方式拉取（latest）"
-    fi
-    ensure_image "$CANON_WEBRTC" "$OFF_WEBRTC" "$OFF_WEBRTC" "WebRTC 云手机画面服务镜像"
+    ### 3.9.9：画面服务改为宿主机内置投屏进程（fncast），不再依赖上游 webrtc 容器镜像。
+    ### 保留函数名以兼容调用方，直接返回成功，避免安装时去拉取已弃用的镜像。
+    logline "画面服务使用内置投屏进程，跳过 webrtc 镜像拉取"
+    return 0
 }
 
 GMS_IMAGE_BASE="${GMS_IMAGE_BASE:-ghcr.io/lin1740/androidemu-gms}"

@@ -42,7 +42,7 @@ fi
 ### 背景（2026-11-11 实测）：旧版只替换了 ro.build.tags / ro.build.type，7 个分区
 ### build.prop 里的 ro.system/vendor/product/odm/system_ext/odm_dlkm/vendor_dlkm
 ### .build.tags 仍是 test-keys、.build.type 仍是 userdebug，getprop 可读，
-### Momo / 金融类自研检测会据此判「环境被修改」。残留时强制重建一次 props。
+### Momo / 金融类应用的环境检测会据此判「环境被修改」。残留时强制重建一次 props。
 if [ "$_need" = "0" ]; then
     for _f in $FILES; do
         grep -qE 'test-keys|userdebug' "$V/props$_f" 2>/dev/null && { _need=1; break; }

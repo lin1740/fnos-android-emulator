@@ -404,6 +404,7 @@ if [ -f "$COMPOSE" ] && [ -f "${TRIM_APPDEST}/scripts/tune_compose.sh" ]; then
     ### 由 start_pull_bg 在后台与镜像并行下载，安装流程立即返回。
     AE_SKIP_ARM_FETCH=1 bash "${TRIM_APPDEST}/scripts/tune_compose.sh" "$COMPOSE" || true
 
+
 ### 3.9.1：设备与 compose 兜底校验。
 ### 宿主缺少 /dev/binder 或 /dev/net/tun 时，compose 的 devices 段会导致创建失败
 ### （应用中心报「compose 或 container 异常」）。先尝试自愈设备，再校验 compose，
@@ -499,7 +500,7 @@ if [ "$PMODE" = "custom" ]; then
     echo "[$(date '+%F %T')] 端口按向导设置更新：画面=$PW TURN=$PT ADB=$PA"
 else
     if [ ! -f "$PORTS_CONF" ]; then
-        { echo "WEB_PORT=8443"; echo "TURN_PORT=3478"; echo "ADB_PORT=5556"; echo "UPDATED=$(date '+%F %T')"; } > "$PORTS_CONF" 2>/dev/null || true
+        { echo "WEB_PORT=18445"; echo "TURN_PORT=3478"; echo "ADB_PORT=5556"; echo "UPDATED=$(date '+%F %T')"; } > "$PORTS_CONF" 2>/dev/null || true
         echo "[$(date '+%F %T')] 使用默认端口：画面=8443 TURN=3478 ADB=5556"
     else
         echo "[$(date '+%F %T')] 保持现有端口：画面=$(port_cur WEB_PORT) TURN=$(port_cur TURN_PORT) ADB=$(port_cur ADB_PORT)"
@@ -513,6 +514,41 @@ case "$_C_turn" in ''|*[!0-9]*) _C_turn=3478 ;; esac
 
 ### ① 端口占用预检（占用则阻断安装并给中文提示）。
 ### 「自占放行」：升级/更新场景下旧容器还在运行、占着同一端口属正常，不算冲突。
+###
+### 【3.9.9-r62 修复】预检前先停掉**本应用自己**残留的宿主服务进程。
+### 背景：fncast 采集服务是宿主机进程（由 scripts/fncast_daemon.sh 拉起），不走容器端口映射。
+### 如果上次卸载/安装没把它停干净，它会一直占着画面端口；而这时 docker ps 里已经没有
+### 对应映射（容器已删），预检就把它判成「其它程序占用」并直接中止安装。
+### 2026-11-25 现场复现：应用中心弹「无法安装 androidemu · 画面端口 18445/TCP 已被其它程序占用」，
+### 占用者其实就是本应用自己的 fncast_amd64。
+### 这里只按本应用自己的进程名清理（fncast_daemon / fncast_amd64），不碰任何其它服务。
+if [ -f "${TRIM_APPDEST}/scripts/fncast_daemon.sh" ]; then
+    TRIM_APPDEST="${TRIM_APPDEST}" TRIM_PKGVAR="${VAR_DIR}" \
+        bash "${TRIM_APPDEST}/scripts/fncast_daemon.sh" stop >/dev/null 2>&1 || true
+fi
+### 【3.9.9-r63 修复】早期版本以 root 拉起过 fncast，包用户 pkill 不掉，
+### 安装会一直卡在「画面端口被占用」。这里优先用免密 sudo 升级权限；
+### 只杀本应用自己的进程名，不碰其它任何服务。
+_sudo=""
+if [ "$(id -u)" != "0" ] && command -v sudo >/dev/null 2>&1; then
+    sudo -n true >/dev/null 2>&1 && _sudo="sudo -n"
+fi
+for _p in 'fncast_daemon\.sh' 'fncast_amd64' 'fncast_arm64' \
+          'fncastavd_amd64' 'fncastavd_arm64' \
+          'fncastaudiod_amd64' 'fncastaudiod_arm64'; do
+    pkill -f "$_p" >/dev/null 2>&1 || true
+    [ -n "$_sudo" ] && $_sudo pkill -f "$_p" >/dev/null 2>&1 || true
+done
+sleep 1
+for _p in 'fncast_amd64' 'fncast_arm64' 'fncastavd_amd64' 'fncastavd_arm64'; do
+    pkill -9 -f "$_p" >/dev/null 2>&1 || true
+    [ -n "$_sudo" ] && $_sudo pkill -9 -f "$_p" >/dev/null 2>&1 || true
+done
+sleep 1
+if pgrep -f 'fncast_amd64|fncast_arm64|fncastavd_' >/dev/null 2>&1; then
+    echo "[$(date '+%F %T')] 警告：仍有 fncast 采集进程存活（属于早期以 root 运行的实例），当前用户无权结束"
+fi
+
 if command -v python3 >/dev/null 2>&1; then
     _chk=$(docker ps --filter name=androidemu --format '{{.Ports}}' 2>/dev/null || true)
     _chk=$(python3 - "$_C_web" "$_C_turn" "$_chk" <<'PORTCHK' 2>&1
@@ -549,27 +585,68 @@ def used_udp(p):
     finally:
         s.close()
 
+### 3.9.9-r62：冲突时再判断一次「是不是本应用自己的采集服务还在占」。
+### fncast 采集服务是宿主进程、不走容器端口映射，所以 docker ps 里查不到；
+### 早期以 root 运行的实例包用户杀不掉，必须给用户明确的手动办法。
+self_proc = ""
+try:
+    import subprocess
+    _r = subprocess.run(["pgrep", "-af", "fncast_amd64"], capture_output=True, text=True, timeout=3)
+    self_proc = (_r.stdout or "").strip()
+except Exception:
+    self_proc = ""
+
 conflicts = []
+self_conf = []
 if used_tcp(web) and web not in host_ports:
-    conflicts.append("画面端口 %d/TCP 已被其它程序占用" % web)
+    (self_conf if self_proc else conflicts).append("画面端口 %d/TCP 已被占用" % web)
 if used_tcp(turn) and turn not in host_ports:
-    conflicts.append("TURN 端口 %d/TCP 已被其它程序占用" % turn)
+    (self_conf if self_proc else conflicts).append("TURN 端口 %d/TCP 已被占用" % turn)
 if used_udp(turn) and turn not in host_ports:
-    conflicts.append("TURN 端口 %d/UDP 已被其它程序占用" % turn)
-# TURN 中继段 50000-50029（固定 30 个，容器整段绑定 UDP；占用则整段映射失败、容器起不来）
-bad = [p for p in range(50000, 50030) if used_udp(p) and p not in host_ports]
-if bad:
-    head = ", ".join(str(x) for x in bad[:8])
-    more = "" if len(bad) <= 8 else " 等 %d 个" % len(bad)
-    conflicts.append("TURN 中继段 50000-50029/UDP 已有占用：%s%s" % (head, more))
+    (self_conf if self_proc else conflicts).append("TURN 端口 %d/UDP 已被占用" % turn)
+# TURN 中继段 50000-50029：容器整段绑定 UDP，段内被占则整段映射失败。
+# 这一段的端口号是可变的（turn_ports.sh 会自动换到空闲段），所以**不作为安装阻断项**。
+# 实测 2026-11-19：飞牛自带 upnp_service 开机占住 127.0.0.1:50016/udp（root，Restart=always，
+# 不能也不需要杀），旧逻辑把它算成「端口冲突」→ 安装直接中止，应用中心只显示安装失败。
+relay_bad = [p for p in range(50000, 50030) if used_udp(p) and p not in host_ports]
 if conflicts:
     print("PORT_CONFLICT:" + "；".join(conflicts))
     sys.exit(1)
-print("PORT_OK:%d/%d" % (web, turn))
+if self_conf:
+    print("PORT_CONFLICT_SELF:" + "；".join(self_conf))
+    sys.exit(2)
+if relay_bad:
+    head = ", ".join(str(x) for x in relay_bad[:8])
+    more = "" if len(relay_bad) <= 8 else " 等 %d 个" % len(relay_bad)
+    print("PORT_OK:%d/%d:RELAY_BUSY=%s%s" % (web, turn, head, more))
+else:
+    print("PORT_OK:%d/%d" % (web, turn))
 PORTCHK
 )
     case "$_chk" in
+        PORT_OK*RELAY_BUSY*)
+            echo "[$(date '+%F %T')] 端口预检：$_chk"
+            echo "[$(date '+%F %T')] 中继段 50000-50029 内有端口被其它程序占用（本机常见为系统自带服务），该段由 turn_ports.sh 自动切换到空闲段，安装继续"
+            ;;
         PORT_OK*) echo "[$(date '+%F %T')] 端口预检通过：$_chk" ;;
+        PORT_CONFLICT_SELF*)
+            {
+                echo "画面端口被本应用自己的采集服务占用，本次安装已中止。"
+                echo ""
+                echo "$_chk" | sed 's/^PORT_CONFLICT_SELF://; s/；/\n/g' | sed 's/^/· /'
+                echo ""
+                echo "占用者是本应用自己的 fncast 采集进程（宿主机进程，不走容器端口映射，"
+                echo "所以 docker ps 里看不到），多半是上一次卸载/安装没停干净留下的。"
+                echo "安装脚本已经尝试结束它，但当前权限不足（早期版本以 root 运行）。"
+                echo ""
+                echo "任选一种处理后重试安装："
+                echo "  1) 在飞牛「终端」里执行： sudo pkill -f fncast_amd64"
+                echo "  2) 重启一次 NAS（最省事，残留进程会自动消失）"
+                echo "  3) 在安装向导第一步把「画面端口」改成其它端口（如 18455）"
+            } > "${TRIM_TEMP_LOGFILE:-/tmp/androidemu-install-msg.txt}" 2>/dev/null || true
+            echo "[$(date '+%F %T')] 端口预检失败（本应用残留进程占用）：$_chk"
+            exit 1
+            ;;
         *)
             {
                 echo "检测到端口被占用，本次安装已中止（继续装会因端口绑定失败导致容器无法启动）。"
@@ -593,7 +670,17 @@ if [ -f "$_CP" ]; then
         -e "s|^\( *- \"\)[0-9]*:3478/tcp\"|\1${_C_turn}:3478/tcp\"|" \
         -e "s|^\( *- \"\)[0-9]*:3478/udp\"|\1${_C_turn}:3478/udp\"|" \
         "$_CP" 2>/dev/null || true
-    echo "[$(date '+%F %T')] 端口映射已写入 compose：画面=$_C_web TURN=$_C_turn（中继段固定 50000-50029）"
+    echo "[$(date '+%F %T')] 端口映射已写入 compose：画面=$_C_web TURN=$_C_turn（中继段由 turn_ports.sh 决定）"
+fi
+
+### 3.9.9-r65：网关在这里就拉起（早于容器启动）。
+###   实测 2026-11-20：装完/启用过程中点开应用，看到的是飞牛 nginx 的纯文字
+###   「Bad Gateway」——因为 app.sock 要等到流程最后才创建，前面补建容器 + 六个
+###   脚本的同步时间全落在空窗里。网关自身在 8443 不通时会返回「正在安装/启动」
+###   的等待页并自动刷新，所以只要它先起，入口立刻可用。
+if [ -f "${TRIM_APPDEST}/scripts/gw_socket.sh" ]; then
+    bash "${TRIM_APPDEST}/scripts/gw_socket.sh" start >/dev/null 2>&1 || true
+    echo "[$(date '+%F %T')] 网关已提前拉起（容器启动期间面板显示初始化提示，不再是 Bad Gateway）"
 fi
 
 ### ③ 同步 manifest 的 service_port（飞牛统一网关按它反代；不同步会出现
@@ -665,6 +752,15 @@ PC_RES=$(_parse_res "${wizard_res_pc:-}" 1920 1088 320 3840 240 2160)
 # 想更清晰可在向导里自行改大，脚本会自动向下对齐到 16 的倍数。
 PH_RES=$(_parse_res "${wizard_res_phone:-}" 576 1280 320 2160 480 3840)
 TB_RES=$(_parse_res "${wizard_res_tablet:-}" 1200 2000 320 2560 480 3840)
+### 【3.9.9-r63】向导里真的填了手机分辨率 = 用户明确指定，
+### 建标记让性能自适应探测不要覆盖用户的选择（perf_probe.sh / applyPerfProfile 都认它）。
+### 留空走默认时不建标记，交给首次启动的实测探测决定 1280 还是 1088。
+if [ -n "${wizard_res_phone:-}" ]; then
+    : > "${VAR_DIR}/.res_manual" 2>/dev/null || true
+    chown docker-androidemu:docker "${VAR_DIR}/.res_manual" 2>/dev/null || true
+else
+    rm -f "${VAR_DIR}/.res_manual" 2>/dev/null || true
+fi
 {
     echo "# 多端分辨率配置（安装向导生成，可手动修改）"
     echo "# 格式：端=宽x高"
@@ -813,7 +909,11 @@ fi
 
 ### 3.9.1：中继段占用预检（仅在冲突时换段）——见 upgrade_callback 同名说明
 if [ -f "${TRIM_APPDEST}/scripts/turn_ports.sh" ]; then
-    bash "${TRIM_APPDEST}/scripts/turn_ports.sh" || true
+    ### 3.9.9-r54：显式传目录。回调里的 TRIM_APPDEST / TRIM_PKGVAR 不一定已 export，
+    ### 子脚本取不到时会回退到 /var/apps/androidemu/{target,var}，路径不对就换不了段 →
+    ### compose 仍留 50000-50029，容器整段绑定再次失败（上面预检已放行的冲突会在这里生效）。
+    TRIM_APPDEST="${TRIM_APPDEST}" TRIM_PKGVAR="$VAR_DIR" \
+        bash "${TRIM_APPDEST}/scripts/turn_ports.sh" || true
 fi
 
 ### 4.7) 数据存储位置（2.0.53）：manifest 未设 install_type，飞牛安装对话框会先让用户选择
@@ -857,15 +957,19 @@ if [ -f "${TRIM_APPDEST}/scripts/start_pull_bg.sh" ]; then
     fi
 fi
 
-### 3.9.9-r28：把后端看护交给 systemd 托管（官方口径：前台不要 root，后端可 root）。
-### 目的：NAS 重启后由 systemd 自动拉起看护，不再依赖飞牛调用 cmd/main start
-### （已证实飞牛只轮询 status、从不调 start），从根上消掉「重启后 Bad Gateway 永不恢复」。
-### 看护自己是 root（要操作 docker），但它拉起的网关会降权到包用户，前端不出现 root 常驻。
+### 3.9.9-r50：全新安装视为「已启用」：清掉可能残留的停用标记
+rm -f "${VAR_DIR}/.app_disabled" 2>/dev/null || true
+
+### 3.9.9-r34：**不再注册 systemd 服务**。
+### 官方 2026-11-17 明确：应用不得往宿主系统里写 systemd 单元 / 内核参数等。
+### 后端看护只在应用自己的生命周期内启动（start_pull_bg / callbacks / 上面那条 cron）。
+### 旧版本若注册过，这里顺手清掉，避免升级后残留开机项。
 if [ -f "${TRIM_APPDEST}/scripts/guard_service.sh" ] && [ "$(id -u)" = "0" ] \
         && command -v systemctl >/dev/null 2>&1; then
-    bash "${TRIM_APPDEST}/scripts/guard_service.sh" install >/dev/null 2>&1 \
-        && echo "[$(date '+%F %T')] 后端看护已注册为 systemd 服务（开机自启）" \
-        || echo "[$(date '+%F %T')] 后端看护 systemd 注册失败，回退为 start_pull_bg 启动"
+    if [ -f "/etc/systemd/system/androidemu-guard.service" ]; then
+        bash "${TRIM_APPDEST}/scripts/guard_service.sh" remove >/dev/null 2>&1 || true
+        echo "[$(date '+%F %T')] 已清理旧版遗留的 systemd 看护服务（本版不再写宿主开机项）"
+    fi
 fi
 
 ### 3.9.2 修正：镜像没就绪时不要在这里 up —— 否则 compose 会同步去拉约 2GB 镜像，
@@ -876,7 +980,7 @@ if [ -f "${TRIM_APPDEST}/scripts/rtconf.sh" ]; then
     # shellcheck disable=SC1091
     . "${TRIM_APPDEST}/scripts/rtconf.sh"; rtconf_load
 fi
-for _IMG in "${CANON_REDROID:-}" "${CANON_WEBRTC:-}"; do
+for _IMG in "${CANON_REDROID:-}"; do
     [ -z "$_IMG" ] && continue
     if ! docker image inspect "$_IMG" >/dev/null 2>&1; then
         _AE_RT_OK=0
@@ -902,7 +1006,57 @@ for _IMG in "${CANON_REDROID:-}" "${CANON_WEBRTC:-}"; do
 done
 if [ -f "${TRIM_APPDEST}/docker/docker-compose.yaml" ]; then
     if [ "$_AE_RT_OK" = "1" ]; then
-        ( cd "${TRIM_APPDEST}/docker" && docker compose -p androidemu up -d ) >/dev/null 2>&1 || true
+        ### 3.9.9-r67：**compose 的真实报错必须落进日志**。
+        ### 原来这行是 `>/dev/null 2>&1 || true` —— 设备节点缺失、端口冲突、镜像异常
+        ### 全被丢进黑洞，飞牛侧只剩一句「docker 不可用」，用户和我都无从判断。
+        ### 2026-11-21 群友实机就是这情况：Docker 正常（7 个容器在跑）、三个镜像齐全
+        ### （armlibs 07:42 都建好了），但本应用两个容器一个都没创建，日志里没有任何线索。
+        _cu_out="$( cd "${TRIM_APPDEST}/docker" && docker compose -p androidemu up -d 2>&1 )"
+        _cu_rc=$?
+        if [ "$_cu_rc" -ne 0 ]; then
+            echo "[$(date '+%F %T')] 容器启动失败（compose 返回码 ${_cu_rc}），真实原因："
+            printf '%s\n' "$_cu_out" | tail -20
+            ### 常见自愈：宿主根本没有对应设备节点时，把它从 compose 里摘掉再试一次。
+            ### 典型是笔记本/小主机只有 renderD128 没有 card0，或 BIOS 关了核显。
+            _cu_fixed=0
+            for _dev in /dev/dri/card0 /dev/dri/renderD128 /dev/dri/renderD129; do
+                case "$_cu_out" in
+                    *"$_dev"*)
+                        if [ ! -e "$_dev" ]; then
+                            if sed -i "\|^[[:space:]]*-[[:space:]]*${_dev}\$|d" "${TRIM_APPDEST}/docker/docker-compose.yaml" 2>/dev/null; then
+                                echo "[$(date '+%F %T')] 宿主无 ${_dev}，已从 compose 移除该设备，重试启动"
+                                _cu_fixed=1
+                            fi
+                        fi
+                        ;;
+                esac
+            done
+            if [ "$_cu_fixed" = "1" ]; then
+                _cu_out2="$( cd "${TRIM_APPDEST}/docker" && docker compose -p androidemu up -d 2>&1 )"
+                _cu_rc=$?
+                if [ "$_cu_rc" -eq 0 ]; then
+                    echo "[$(date '+%F %T')] 移除缺失设备后容器已拉起"
+                else
+                    echo "[$(date '+%F %T')] 仍失败（返回码 ${_cu_rc}）："
+                    printf '%s\n' "$_cu_out2" | tail -20
+                    _cu_out="$_cu_out2"
+                fi
+            fi
+            case "$_cu_out" in
+                *"/dev/binder"*)
+                    echo "[$(date '+%F %T')] 提示：宿主缺少 /dev/binder。请在应用中心启用依赖应用「binder_linux」，或确认内核已内建 binderfs"
+                    ;;
+            esac
+            if [ "$_cu_rc" -ne 0 ]; then
+                {
+                    echo ""
+                    echo "【容器启动失败】compose 返回码 ${_cu_rc}"
+                    printf '%s\n' "$_cu_out" | tail -25
+                } >> "${VAR_DIR}/selfcheck.txt" 2>/dev/null || true
+            fi
+        else
+            echo "[$(date '+%F %T')] 容器已拉起"
+        fi
         ### 3.9.8：容器起来后立刻给「容器内」/dev/dri 放权（宿主设备节点不动）
         if [ -f "${TRIM_APPDEST}/scripts/gpu_release.sh" ]; then
             bash "${TRIM_APPDEST}/scripts/gpu_release.sh" --wait 30 >/dev/null 2>&1 || true
@@ -1074,6 +1228,31 @@ else
     [ "$(id -u)" = "0" ] && [ -n "${TRIM_RUN_USERNAME:-}" ] && chown "$TRIM_RUN_USERNAME" "$VAR_DIR/hwenc.requested" 2>/dev/null || true
     echo "[$(date '+%F %T')] 已记录硬件视频编码启用请求（由看护在系统就绪后执行）"
 fi
+
+### 3.9.9-r70（2026-11-22）：安装回调返回前，等容器与画面服务真正就绪。
+###   根因：容器是 start_pull_bg 后台异步 compose up 拉起的，比本回调晚约 50 秒。
+###   原来回调 29 秒就 exit 0，飞牛一看结束就放行入口；用户此刻点进去，容器还没
+###   创建/画面服务还没监听 8443，网关只能甩「安卓系统正在启动」诊断页——看起来
+###   像崩溃（实测 11-22：回调 12:14:35 结束，容器 12:15:26 才创建，12:15:39 截图
+###   就是诊断页）。这里等到安卓 boot 完成 + 8443 能应答再返回，用户点进去即是 UI。
+###   上限 100 秒、分批 sleep 2 秒（不阻塞超过飞牛回调超时），超时就照常返回让入口
+###   走网关等待页兜底，绝不让安装卡死。
+_wait_ready() {
+    _i=0
+    while [ "$_i" -lt 50 ]; do   # 50 × 2s = 100s
+        _boot=$(docker exec androidemu-android getprop sys.boot_completed 2>/dev/null | tr -d '\r\n ')
+        _http=$(curl -s -o /dev/null -w '%{http_code}' -k --max-time 2 https://127.0.0.1:8443/ 2>/dev/null)
+        if [ "$_boot" = "1" ] && [ "$_http" = "200" ]; then
+            echo "[$(date '+%F %T')] 入口放行前已就绪（安卓 boot 完成 + 画面服务 200，等待 ${_i}0 秒内）"
+            return 0
+        fi
+        sleep 2
+        _i=$((_i + 1))
+    done
+    echo "[$(date '+%F %T')] 等待就绪达上限（100s）仍差一点，放行入口由网关等待页兜底（安装不失败）"
+    return 0
+}
+_wait_ready
 
 ### 3.9.9：安装收尾删除安装窗口标记（install_init 写入），让看护恢复巡检。
 ###   不删的话，看护会一直以为「安装进行中」而不去补建容器。

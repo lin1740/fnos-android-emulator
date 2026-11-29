@@ -66,7 +66,18 @@ PORT_ARG="${3:-}"
 PUB_IPS=""
 _collect_ips() {
     PUB_IPS=""
-    for _a in $(ip -o -4 addr show 2>/dev/null | awk '$2 !~ /^(lo|docker|br-|veth|cni|flannel)/ {print $4}' | cut -d/ -f1); do
+    ### 3.9.9-r72：双网卡加固 —— 除容器网桥外，还要排除 VPN/隧道类虚拟网卡。
+    ### 原因（群友实测）：双网卡机器常同时挂 tun/tap(WireGuard/OpenVPN)、
+    ### tailscale、zerotier、natpierce 等虚拟网卡，它们的地址客户端通常不可达；
+    ### 若一并写进 TURN/STUN 通告，客户端会逐个试错，握手变慢甚至超时。
+    ### 保留物理网卡（eth*/enp*/eno*/bond*/br0 等）。特殊场景确实要通过
+    ### 隧道投屏时，设 AE_INCLUDE_VPN=1 可恢复旧行为（全部通告）。
+    if [ "${AE_INCLUDE_VPN:-0}" = "1" ]; then
+        _AE_IFACE_RE='^(lo|docker|br-|veth|cni|flannel)'
+    else
+        _AE_IFACE_RE='^(lo|docker|br-|veth|cni|flannel|tun[0-9]|tap[0-9]|wg[0-9]|tailscale|zt|natpierce|ipsec|ppp[0-9]|utun|tunlp)'
+    fi
+    for _a in $(ip -o -4 addr show 2>/dev/null | awk -v re="$_AE_IFACE_RE" '$2 !~ re {print $4}' | cut -d/ -f1); do
         case "$_a" in
             127.*|169.254.*) continue ;;
             10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*) ;;
