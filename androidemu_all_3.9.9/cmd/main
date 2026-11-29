@@ -1005,18 +1005,19 @@ def start():
 
     # 网关已在前面优先拉起（3.9.9-r65），此处不再重复调用
 
-    # 自动部署云手机 Agent 到安卓容器（幂等，已运行则跳过）
-    agent_script = os.path.join(APP_DEST, "scripts", "agent_autodeploy.sh")
-    if os.path.exists(agent_script):
+    # 语言和时区必须独立于任何投屏/agent 组件。容器刚启动时等待 boot_completed，
+    # 随即收敛为简体中文、Asia/Shanghai，避免等 boot_guard 下一轮才修正。
+    locale_script = os.path.join(APP_DEST, "scripts", "fix_locale.sh")
+    if os.path.exists(locale_script):
         try:
             subprocess.Popen(
-                ["bash", agent_script],
+                ["bash", locale_script, "--wait"],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 cwd=APP_DEST, start_new_session=True
             )
-            log("Agent 自动部署已启动")
+            log("语言/时区启动收敛任务已启动")
         except Exception as e:
-            log("Agent 自动部署启动失败：%r" % (e,))
+            log("语言/时区启动收敛任务启动失败：%r" % (e,))
 
     start_daemon()
 

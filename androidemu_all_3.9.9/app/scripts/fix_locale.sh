@@ -24,11 +24,23 @@ mkdir -p "$VAR" 2>/dev/null || true
 log(){ echo "[$(date '+%F %T')] $*" >> "$LOG" 2>/dev/null; }
 
 FORCE=0
-[ "${1:-}" = "--force" ] && FORCE=1
+WAIT_BOOT=0
+for _arg in "$@"; do
+    [ "$_arg" = "--force" ] && FORCE=1
+    [ "$_arg" = "--wait" ] && WAIT_BOOT=1
+done
 
 ### 容器必须已开机
 docker inspect -f '{{.State.Running}}' "$C" 2>/dev/null | grep -q true || { log "容器未运行，跳过"; exit 0; }
 _boot=$(docker exec -u 0 "$C" sh -c 'getprop sys.boot_completed' 2>/dev/null | tr -d '\r\n')
+[ "$WAIT_BOOT" = "1" ] && {
+    _wait_boot=0
+    while [ "$_boot" != "1" ] && [ "$_wait_boot" -lt "$WAIT_TIMEOUT" ]; do
+        sleep 2
+        _wait_boot=$((_wait_boot + 2))
+        _boot=$(docker exec -u 0 "$C" sh -c 'getprop sys.boot_completed' 2>/dev/null | tr -d '\r\n')
+    done
+}
 [ "$_boot" = "1" ] || { log "尚未开机完成（boot_completed=$_boot），跳过"; exit 0; }
 
 ### 现状
