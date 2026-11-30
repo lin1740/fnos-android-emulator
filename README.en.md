@@ -16,7 +16,6 @@ Based on an Android container (redroid) + host-side fncast casting service, adap
 ## Fix summary — 2026-11-30
 
 - Fixed ADB `unauthorized` on ARM/x86 that prevented the control channel from being created; the app now uses an isolated key and waits for state `device`.
-- Moved high-frequency pointer motion to an unordered, non-retransmitted DataChannel while keeping down/up/key events reliable, reducing delayed swipe replay.
 - Fixed reconnect, first-frame/keyframe recovery, blank screens, waiting screens, and fnOS entry paths returning `Not Found`.
 - Added a configurable external TURN/STUN port. Web, TURN and ADB custom ports are now used consistently by startup, checks, health reporting and advertised endpoints.
 - Fixed stale listeners after changing the Web port and long `connection refused` windows on slow ARM systems by starting the Web panel before ADB/capture initialization.
