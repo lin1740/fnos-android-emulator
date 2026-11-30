@@ -124,6 +124,14 @@ _cur_ctry=$(docker exec -u 0 "$C" sh -c 'getprop persist.sys.country' 2>/dev/nul
 _lang_ok=0; case "$_cfg" in *zh-rCN*) _lang_ok=1 ;; esac
 _tz_ok=0; [ "$_cur_tz" = "$WANT_TZ" ] && _tz_ok=1
 
+### Framework 重启会让已经启动的 scrcpy 持有失效的 InputManager/MediaCodec 句柄。
+### 进程表看起来仍然存活，但控制端会报 DeadSystemException、视频停在旧帧。
+### 通知 fncast 用既有的无损机制重建采集链；不重启容器，也不影响用户数据。
+### 即使当前投屏服务尚未启动，标记也会在它启动后被消费。
+echo "locale-framework-restarted" > "$VAR/capture.restart" 2>/dev/null || true
+chown docker-androidemu:AppUsers "$VAR/capture.restart" 2>/dev/null || true
+log "Framework 已重启，已请求重建投屏采集链"
+
 echo "$_bootid" > "$_mark" 2>/dev/null || true
 
 if [ "$_lang_ok" = "1" ] && [ "$_tz_ok" = "1" ]; then
