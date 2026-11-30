@@ -13,6 +13,22 @@ Based on an Android container (redroid) + host-side fncast casting service, adap
 
 ---
 
+## Fix summary — 2026-11-30
+
+- Fixed ADB `unauthorized` on ARM/x86 that prevented the control channel from being created; the app now uses an isolated key and waits for state `device`.
+- Moved high-frequency pointer motion to an unordered, non-retransmitted DataChannel while keeping down/up/key events reliable, reducing delayed swipe replay.
+- Fixed reconnect, first-frame/keyframe recovery, blank screens, waiting screens, and fnOS entry paths returning `Not Found`.
+- Added a configurable external TURN/STUN port. Web, TURN and ADB custom ports are now used consistently by startup, checks, health reporting and advertised endpoints.
+- Fixed stale listeners after changing the Web port and long `connection refused` windows on slow ARM systems by starting the Web panel before ADB/capture initialization.
+- Fixed truncated chunked log responses through the fnOS gateway.
+- Restored multiple STUN candidates (Cloudflare + Google, editable in Settings); TURN is attempted only after direct connectivity fails.
+- Hardened Simplified Chinese, `Asia/Shanghai`, network time synchronization and retry behavior.
+- Improved hardware-codec fallback, old AMD driver handling and H.264 stability across resolutions.
+
+> ARM64 is code-complete and cross-compiled, but identical performance cannot be guaranteed across every ARM SoC and driver combination. Include the status page, logs and architecture when reporting an ARM issue.
+
+---
+
 ## Table of Contents
 
 - [Features](#features)
@@ -85,16 +101,20 @@ This application uses the following ports. Only 18445 is automatically reverse-p
 |------|----------|---------|---------|-----------------|
 | 18445 | TCP | HTTP console + fncast control signaling | Auto (fnOS reverse proxy) | Requires manual reverse proxy / tunnel |
 | 18446 | TCP | HTTPS console + fncast control signaling (self-signed) | Auto | Requires manual reverse proxy / tunnel |
+| 3478 (configurable) | TCP + UDP | Built-in STUN/TURN external port; relay fallback after P2P failure | Usually unnecessary on LAN | Forward both TCP and UDP |
+| 50000-50029 (auto-adjustable) | UDP | TURN relay media range | Usually unnecessary | Forward when using built-in TURN |
 | 51000-51100 | UDP | fncast WebRTC direct media (optional) | Used automatically | 1:1 port mapping plus `FNCAST_STUN` required for direct external media |
 | 5556 | TCP | ADB debugging (external adb connect) | **Localhost only by default** (manual open required for LAN) | Not recommended for the Internet |
 
 > **Notes:**
 > - The fnOS App Center `service_port` declares 18445 for the unified gateway reverse proxy — it does not mean the app only listens on this one port.
-> - 3.9.9 removes the built-in TURN/coturn service and the legacy relay ports; media prefers P2P, and complex NAT traversal requires your own STUN/TURN via environment variables.
+> - Connectivity order is LAN/public P2P first, then TURN relay. Changing port 3478 in the installer changes the built-in STUN/TURN **external port**; it does not disable P2P.
+> - The STUN/TURN fields in Settings are client-facing server addresses. If the local port is changed to 3479, use `stun:host:3479` and `turn:host:3479?transport=udp`, then forward both `3479/TCP` and `3479/UDP`.
+> - Public STUN services such as Cloudflare on 3478 and Google on 19302 are independent of the local custom port; multiple addresses may be configured as fallbacks.
 > - ADB 5556 is forwarded by the host to the Android container's port 5555 — not a Docker mapping; it listens on `127.0.0.1` by default.
 > - 18445 and 18446 work automatically on the LAN with no extra configuration; HTTPS uses a self-signed certificate, confirm it once in the browser.
-> - Upgrades do not change configured HTTP/ADB ports; to change them manually, use `bash /vol1/@appcenter/androidemu/scripts/set_ports.sh`.
-> - For external access, map 18445 or 18446 for the console; direct media also needs UDP 51000-51100 mapped and `FNCAST_STUN` set, otherwise the panel keeps spinning. If you use your own TURN, forward its ports (this app no longer ships coturn).
+> - Upgrades do not change configured HTTP/TURN/ADB ports; to change them manually, use `bash /vol1/@appcenter/androidemu/scripts/set_ports.sh`.
+> - For external access, map 18445 or 18446 for the console. Direct media also needs UDP 51000-51100 and STUN. When using the built-in TURN, also forward its configured TCP/UDP port and relay UDP range; an external TURN may be used instead.
 
 
 
@@ -377,7 +397,7 @@ When accessing via the fnOS mobile APP built-in browser:
 If you have a public IP or use intranet penetration (frp, ZeroTier, Tailscale, etc.):
 - ✅ Map 18445 (HTTP) or 18446 (HTTPS) externally to reach the console and WebRTC signaling
 - ✅ Set "External access address (WebRTC media stream)" in "Casting Settings" to your public domain or IP
-- ⚠️ 3.9.9 no longer bundles TURN; if the two peers cannot connect directly (P2P), provide your own STUN/TURN and forward the corresponding ports, otherwise the panel will spin or show a black screen
+- ⚠️ 3.9.9 prefers P2P; when direct connection fails, configure the built-in TURN port/range or provide an external TURN
 
 #### External Network Access Guide (Important)
 
@@ -606,7 +626,7 @@ Android serial console (`androidboot.console=0`) disabled by default, reducing p
 > Platforms without HW decode/encode automatically fall back to software; functionality is unaffected with higher CPU usage. Host VAAPI capability is auto-detected at install time (vainfo).
 - **ARM devices**: Auto uses `gpu_mode=guest` software rendering, 60fps (unified high frame rate; low-end devices can revert to 30fps in compose if laggy)
 
-### 6. Domestic App Optimization 
+### 6. Domestic App Optimization
 
 Domestic App Performance Optimization : System-level optimizations for high-resource domestic apps (Douyin/Kuaishou etc.):
 
@@ -622,7 +642,7 @@ Domestic App Performance Optimization : System-level optimizations for high-reso
 | **Layer composition optimization** | `disable_backpressure=1`, `latch_unsignaled=1`, reduces composition latency |
 | **Memory management optimization** | Adjusted lmkd thresholds, more aggressive background app memory reclamation |
 
-### 7. Optional Resource Limits 
+### 7. Optional Resource Limits
 
 If your NAS has limited performance, enable resource limits in `docker-compose.yaml` (commented by default, uncomment to enable):
 
@@ -891,7 +911,7 @@ This app has passed fnOS official 7-point self-check (basic info, permission dec
 - **Non-privileged alternative tested infeasible**: Non-privileged + device_cgroup_rule + mount binderfs + cap-add=ALL + seccomp=unconfined, container exits with ExitCode 0 silently, can't boot (redroid-doc issue #591 still open)
 - **Impact control**: Privilege only applies inside container (container root = Android system initialization needs), not equal to host root; app itself runs as `docker-androidemu` user, doesn't request host root
 
-### 2. Non-root App Process 
+### 2. Non-root App Process
 
 - The Go gateway (gateway_amd64/arm64), audio_fix.py and other background processes all run as the `docker-androidemu` user
 - Auto-downgrade via `_drop_privileges()` function (auto-switch when uid=0)
@@ -900,7 +920,7 @@ This app has passed fnOS official 7-point self-check (basic info, permission dec
 ### 3. Network Mode (3.9.9: fncast host service + Docker ports)
 
 - `androidemu-android` runs Android on a bridge network; fncast listens on the host at 18445 (HTTP) and 18446 (HTTPS), with no extra container
-- 3.9.9 removes the built-in TURN/coturn service and the legacy relay ports; media prefers P2P and complex NAT scenarios use user-provided STUN/TURN
+- 3.9.9 prefers P2P and supports either the configurable built-in TURN or a user-provided TURN for complex NAT
 - **Impact**: only 18445/18446 (console and signaling) plus 5556 (ADB, localhost by default) are exposed; the container still does not use privileged; TLS is provided by fncast's self-signed certificate or a front reverse proxy
 
 ### 4. Docker Group Permission
@@ -1228,7 +1248,7 @@ A: This happens when NAS Docker cannot access the image registry (the ~2GB Redro
    - DaoCloud: `https://docker.m.daocloud.io`
    - Nanjing University: `https://docker.nju.edu.cn`
    - Shanghai Jiao Tong University: `https://docker.mirrors.sjtug.sjtu.edu.cn`
-   
+
    Save, wait for Docker to restart, then retry installation.
 
 2. **Check proxy settings**: If NAS has a proxy configured, verify in **Docker → Image Registry → Settings → Proxy Settings** that the proxy can access Docker Hub; if no proxy but network egress is restricted, configure an accelerator first.
@@ -1491,7 +1511,7 @@ Technical note: 3.9.9 enables the Codec2 software codec via `debug.stagefright.c
 
 ### Q: External network screen laggy
 
-A: The fnOS reverse proxy passes only TCP, so WebRTC media (UDP) cannot traverse it; external quality and latency depend on your own TURN. 3.9.9 has no WebSocket/MJPEG fallback and ships no TURN; configure a reachable STUN/TURN before using it externally, otherwise the panel keeps spinning.
+A: The fnOS reverse proxy passes only TCP, so WebRTC media (UDP) cannot traverse it. Configure reachable STUN plus the built-in TURN (including its relay range), or provide an external TURN; otherwise clients behind restrictive NAT may keep spinning.
 
 ### Q: How to delete files uploaded via the file center / install an APK manually?
 
