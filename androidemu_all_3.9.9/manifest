@@ -18,5 +18,4 @@ service_port               = 18445
 checkport                  = false
 # 本应用不需要用户选择文件/目录授权，隐藏该设置以最小化权限面
 disable_authorization_path = true
-# 应用中心「更新内容」展示用（保持单行）
 checksum                   = 2973a0f966af08cea91b09ba4a8319bf
