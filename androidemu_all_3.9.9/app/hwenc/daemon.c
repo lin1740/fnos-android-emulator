@@ -63,6 +63,11 @@
 
 #define DRM_RENDER_DEVICE "/dev/dri/renderD128"
 
+static const char *drm_node(void) {
+    const char *node = getenv("REDROID_FORGE_DRM_NODE");
+    return (node && *node) ? node : DRM_RENDER_DEVICE;
+}
+
 #define CHECK_VA(status, msg)                                                \
     do {                                                                     \
         if ((status) != VA_STATUS_SUCCESS) {                                 \
@@ -431,9 +436,10 @@ static uint64_t rgba_modifier_init(vaapi_state_t *st) {
 
 static int vaapi_state_init(vaapi_state_t *st) {
     memset(st, 0, sizeof(*st));
-    st->drm_fd = open(DRM_RENDER_DEVICE, O_RDWR);
+    const char *node = drm_node();
+    st->drm_fd = open(node, O_RDWR);
     if (st->drm_fd < 0) {
-        perror("open " DRM_RENDER_DEVICE);
+        fprintf(stderr, "open %s: %s\n", node, strerror(errno));
         return -1;
     }
     st->dpy = vaGetDisplayDRM(st->drm_fd);
@@ -1153,11 +1159,6 @@ _Static_assert(sizeof(HwDecRequest) == 16 && sizeof(HwDecFrameHeader) == 24 &&
 
 #define HWDEC_MAX_AU_SIZE (32u * 1024 * 1024)
 
-static const char *hwdec_node(void) {
-    const char *n = getenv("REDROID_FORGE_DRM_NODE");
-    return (n && *n) ? n : "/dev/dri/renderD128";
-}
-
 static int io_read_all(int fd, void *buf, size_t len) {
     size_t got = 0;
     while (got < len) {
@@ -1306,7 +1307,7 @@ static void *hwdec_stream_thread(void *arg) {
     tl_ns_queue = 0;
 
     if (io_read_all(fd, &open_req, sizeof(open_req)) != 1) goto done;
-    if (open_req.codec < HWDEC_NCODECS) s = hwdec_open(hwdec_node(), (HwDecCodec)open_req.codec);
+    if (open_req.codec < HWDEC_NCODECS) s = hwdec_open(drm_node(), (HwDecCodec)open_req.codec);
     if (!s) {
         open_resp.status = -1;
         io_write_all(fd, &open_resp, sizeof(open_resp));
@@ -1471,7 +1472,7 @@ done:
 static void handle_hwdec_caps(int conn_fd) {
     HwDecCapsResponse resp = {0};
     HwDecCaps caps;
-    if (hwdec_probe(hwdec_node(), &caps) != 0) {
+    if (hwdec_probe(drm_node(), &caps) != 0) {
         resp.status = -1;
     } else {
         for (int i = 0; i < HWDEC_NCODECS; i++) {
@@ -1550,7 +1551,7 @@ int main(void) {
         int ffmpeg_requested = backend && strcmp(backend, "ffmpeg") == 0;
 #ifdef HAVE_HWDEC
         if (ffmpeg_requested) {
-            g_ffmpeg_enc = ffmpeg_encode_open(DRM_RENDER_DEVICE);
+            g_ffmpeg_enc = ffmpeg_encode_open(drm_node());
             g_backend_is_ffmpeg = (g_ffmpeg_enc != NULL);
             if (!g_backend_is_ffmpeg)
                 fprintf(stderr, "encoder backend: ffmpeg requested but failed to open -- falling back to legacy\n");
@@ -1569,7 +1570,7 @@ int main(void) {
 #ifdef HAVE_HWDEC
     {
         HwDecCaps caps;
-        have_hwdec = (hwdec_probe(hwdec_node(), &caps) == 0);
+        have_hwdec = (hwdec_probe(drm_node(), &caps) == 0);
         if (have_hwdec) {
             fprintf(stderr, "hwdec: %s; decodes in hardware:", caps.driver);
             for (int i = 0; i < HWDEC_NCODECS; i++)
