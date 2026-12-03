@@ -288,6 +288,7 @@ typedef struct {
      * the Android-side component (an AOSP rebuild, tied to a single build
      * host). See rgba_modifier_init() for how. */
     uint64_t rgba_modifier;
+    int force_linear_rgba_import;
     /* Tier 5.10 finding, Tier 5.12 fix: some GPUs (confirmed: Polaris/GFX8)
      * report *zero* DRM format modifiers for a GPU-render-target RGBA
      * buffer at all -- there is no modifier value that describes their
@@ -447,6 +448,10 @@ static int vaapi_state_init(vaapi_state_t *st) {
             vaQueryVendorString(st->dpy));
 
     st->rgba_modifier = rgba_modifier_init(st);
+    const char *force_linear = getenv("ANDROID_EMU_FORCE_LINEAR_RGBA_IMPORT");
+    st->force_linear_rgba_import = force_linear && strcmp(force_linear, "1") == 0;
+    if (st->force_linear_rgba_import && st->rgba_modifier == I915_FORMAT_MOD_Y_TILED)
+        fprintf(stderr, "RGBA PRIME2 import: overriding Y_TILED with LINEAR\n");
     if (st->use_legacy_prime) {
         fprintf(stderr,
                 "This GPU can't describe its RGBA render-target tiling as a DRM modifier -- "
@@ -735,7 +740,9 @@ static int import_dmabuf_as_surface0(vaapi_state_t *st, int dmabuf_fd, const Enc
         prime_desc.num_objects = 1;
         prime_desc.objects[0].fd = dmabuf_fd;
         prime_desc.objects[0].size = req->dmabuf_size;
-        prime_desc.objects[0].drm_format_modifier = st->rgba_modifier;
+        prime_desc.objects[0].drm_format_modifier =
+            st->force_linear_rgba_import && st->rgba_modifier == I915_FORMAT_MOD_Y_TILED
+                ? DRM_FORMAT_MOD_LINEAR : st->rgba_modifier;
         prime_desc.num_layers = 1;
         prime_desc.layers[0].drm_format = DRM_FORMAT_ABGR8888;
         prime_desc.layers[0].num_planes = 1;
