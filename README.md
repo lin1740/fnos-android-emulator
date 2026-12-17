@@ -1,14 +1,14 @@
-# androidemu — 安卓模拟器 / 云手机
+# androidemu — 云匣（redroid 容器投屏）
 
 **中文** | [English](README.en.md)
 
-![version](https://img.shields.io/badge/version-v3.9.9-blue) ![arch](https://img.shields.io/badge/arch-x86__64%20%7C%20arm64-orange) ![image](https://img.shields.io/badge/image-~2GB-green) ![stars](https://img.shields.io/github/stars/lin1740/fnos-android-emulator) ![last-commit](https://img.shields.io/github/last-commit/lin1740/fnos-android-emulator) ![license](https://img.shields.io/github/license/lin1740/fnos-android-emulator)
+![version](https://img.shields.io/badge/version-v4.0.0-blue) ![arch](https://img.shields.io/badge/arch-x86__64%20%7C%20arm64-orange) ![image](https://img.shields.io/badge/image-~2GB-green) ![stars](https://img.shields.io/github/stars/lin1740/fnos-android-emulator) ![last-commit](https://img.shields.io/github/last-commit/lin1740/fnos-android-emulator) ![license](https://img.shields.io/github/license/lin1740/fnos-android-emulator)
 
 📚 **使用手册与常见问题**：见本文档下方各章节
 
-在飞牛 fnOS 上一键运行 Android 12 虚拟机，通过浏览器远程操控，支持 WebRTC 投屏、ADB 连接、APK 安装、文件管理等。
+在飞牛 fnOS 上一键运行 AOSP 11～16 虚拟机（默认 AOSP 12，升级时保留已选版本），通过浏览器远程操控，支持 WebRTC（H.264/H.265）与 WebSocket 投屏、ADB 连接、APK 安装、文件管理等。
 
-基于 Android 容器（redroid）+ 宿主侧 fncast 投屏服务架构，适配飞牛统一网关；不依赖任何第三方投屏镜像或授权组件。
+基于 redroid 容器（redroid）+ 宿主侧 fncast 投屏服务架构，适配飞牛统一网关；不依赖任何第三方投屏镜像或授权组件。
 <img width="1288" height="891" alt="firefox exe_20261128_173237" src="https://github.com/user-attachments/assets/04f97a04-5c0f-4567-aebe-8ec5c30f4f35" />
 
 ---
@@ -16,11 +16,13 @@
 ## 目录
 
 - [功能特性](#功能特性)
+- [4.0.0 更新内容](#400-更新内容)
 - [安装要求](#安装要求)
 - [端口说明](#端口说明)
 - [安装方法](#安装方法)
 - [GMS 服务](#gms-服务)
 - [访问方式](#访问方式)
+- [局域网直连与 OVS 说明](#局域网直连与-ovs-说明)
 - [默认账号](#默认账号)
 - [快速上手（面板操作指南）](#快速上手面板操作指南)
 - [ADB 连接](#adb-连接)
@@ -44,14 +46,14 @@
 ## 功能特性
 
 **系统与性能**
-- Android 12 系统（x86_64，内置 Google libndk_translation ARM 翻译层；x86/ARM 双平台自动适配）
-- 原生竖屏 576×1280，帧率上限 45fps；不再用降分辨率换帧率；GPU 直通按能力判定（Intel/AMD/ARM 驱动齐全才启用，无 GPU 自动回退软件渲染）
+- AOSP 11～16 可在安装向导中选择（默认 AOSP 12，升级保留已选版本）；按 NAS 架构（amd64/arm64）自动匹配 redroid 镜像；内置 Google libndk_translation ARM 翻译层
+- 原生竖屏 576×1280；帧率按容器虚拟屏刷新率与设备/驱动实际能力显示，不写死固定帧率上限，也不再用降分辨率换帧率；GPU 直通按能力判定（Intel/AMD/ARM 驱动齐全才启用，无 GPU 自动回退软件渲染）
 - 启动优化：容器就绪检测 ≤30 秒、dex 预编译、CPU 动态调频
 - VAAPI 硬件编解码动态检测（支持才启用，不支持自动回退软解；老 AMD Kaveri VCE 例外，见「已知限制」）
 - 内存与后台优化（不再全局限制后台，主流应用可正常后台运行）
 
 **接入与操控**
-- 浏览器远程操控（免客户端）：WebRTC（H.264/Opus），画面优先走 scrcpy 低延迟通道，异常自动回退 screenrecord
+- 浏览器远程操控（免客户端）：WebRTC 与 WebSocket 双协议（H.264/H.265，不支持时自动回退），画面优先走 scrcpy 低延迟通道，异常自动回退 screenrecord
 - 飞牛统一网关适配：应用中心一键打开，自动注入登录态
 - ADB 调试（5556）、文件管理、终端访问、串口控制台（默认关闭）
 -  fncast 投屏服务：不依赖第三方投屏 Agent，支持多设备统一管理
@@ -73,8 +75,44 @@
 **兼容与生态**
 - 双翻译层自动管理：libndk_translation 默认，按应用名单可切 houdini
 - 默认简体中文 + 中国时区；网络连通性检测已国内化（避免"无网络"误判）
-- 局域网直连可选（安装向导开启后容器获得局域网 IP，飞牛 APP 等可自动发现 NAS；外网访问不受影响）
+- 局域网直连可选（安装向导开启后容器获得局域网 IP，飞牛 APP 等可自动发现 NAS；外网访问不受影响）。**宿主开启 OVS（虚拟机网络）时该选项会被自动跳过，只保留外网通道**，详见「局域网直连与 OVS 说明」
 
+## 4.0.0 更新内容
+
+> 4.0.0 是自 3.9.9 以来最大的一次更新；应用中心「更新内容」已压缩为 **28 条**，保留关键信息并突出核心升级。
+
+1. **【核心】支持 AOSP 11～16 系统镜像选择，按 amd64／arm64 自动匹配 redroid 镜像；默认 AOSP 12，升级保留已选版本。**
+2. **【核心】新增 WebRTC／WebSocket 双投屏协议并持续优化：连接更快、滑动跟手、画面更流畅，支持 H.264／H.265 自动回退与真实帧率显示。**
+3. **【核心】音频链路重做：容器 AAC 由服务端转 Opus 下发，WebRTC 与 WebSocket 均支持声音；修复无声、开播噪音、采集进程残留与 AOSP 16 无声。**
+4. **【核心】首次安装启动即设为简体中文、中国时区与 24 小时制；自动关闭并停用蓝牙，减少后台占用和与连接投屏抢资源。**
+5. **【核心】全新 UI：设备与应用合并为「设备与功能」，设置页与「关于与反馈」分组重做，侧栏可收起，电脑与手机端自适应。**
+6. 画质与编码按容器真实能力探测：视频支持 H.264／H.265／AV1，音频支持 Opus／AAC／FLAC／RAW，不支持的编码会说明原因。
+7. 编码策略按设备与驱动能力匹配：硬编优先、软编兜底，支持 amd64／arm64 硬编；无可用硬编时自动回退，检测到崩溃循环自动关闭硬编。
+8. 帧率设置重做：可选帧率与虚拟屏刷新率绑定，支持一键重建 redroid 容器生效；设备详情区分理论配置值、实际帧率与浏览器硬解／软解。
+9. 投屏稳定性修复：WebRTC 修复卡顿、花屏、等待首帧与延迟累积；WebSocket 修复约 30 秒断线、队列锁死、Blob 兼容、画面不动与滑不动。
+10. 连接体验优化：优先局域网直连，失败自动降级与重试，保留关键帧加快首帧；断流、容器重启、后台标签页、画面静止均可自动恢复或正确显示状态。
+11. 单应用投屏升级为多标签页，最多同时打开 8 路，支持返回／主页／菜单／音量与手柄按键，关闭即释放资源；支持多设备同屏、布局保存与多设备群控。
+12. 操控增强：支持真正多指触控、鼠标点击／滑动／拖拽／滚轮、可配置浏览器手柄映射、UTF-8 双向剪贴板、浏览器端投屏录制与摄像头独立投屏。
+13. 开放能力增强：新增 API 密钥与 Agent 密钥管理、细分权限与备注，支持设备、应用、画面、容器控制；提供命令行工具与限时分享链接。
+14. 日志与诊断增强：自动发现安装、启动、GPU、ADB、采集、网关、GMS、容器等日志，分类统计；支持一键导出脱敏诊断与 SHA-256 校验。
+15. 文件与应用管理：修复 AOSP 11+ 文件中心 /sdcard 403；支持文件与 APK 拖放上传、安装进度、批量启停与安装应用；终端支持完整 shell 语法。
+16. 镜像与 GMS 下载优化：多加速源测速、失败换源、超时保护与本地复用；GMS 严格匹配 AOSP 版本与架构，AOSP 11 可正常安装并自动清理载体。
+17. AOSP 11～16 兼容修复：补齐 AOSP 14 启动类路径、AOSP 15/16 翻译层、AOSP 16 共享内存兼容层，修复黑屏、花屏、无声、开机卡死与桌面反复重启。
+18. 稳定性提升：投屏组件异常自动拉起，容器重启自动补授权并恢复画面；桌面无响应时自动重启系统界面，关闭系统错误弹窗并记录超时服务。
+19. 资源优化：下调容器内存上限并保留宿主余量，调整 lmkd 与 logd 参数，减少内存回收导致的卡死和异常占用。
+20. 品牌与界面统一：应用更名「云匣」，应用标识改为 yunxia、容器名改为 yunxia-redroid；界面与文档主体使用 AOSP／redroid 称呼，同时保留首启说明、应用简介与「关于云匣」中刻意保留的「原安卓模拟器（国内版）」表述；统一新图标。
+21. 安装向导新增「控制台账号」：账号与密码必填，移除默认弱口令 admin/admin；密码需 8～64 位且同时包含字母与数字，并拒绝常见弱口令。
+22. 入口与安装修复：桌面入口固定短路径 /app/yunxia，修复 Not Found、安装后容器缺失、权限与配置错误、重装后旧缓存与卸载残留问题。
+23. 安全与合规：清理无用组件与测试残留，移除硬编码后备口令，源码去除开发机信息，最小权限运行，完善开源许可、上游署名与反馈入口。
+24. 兼容性修复：调整 32 位 ARM 翻译层按需获取；修复多路单应用投屏黑屏、控件无响应、手势丢失与 H.265 连接失败自动回退。
+25. 修复界面与接口问题：应用列表读取不是 JSON、设置页保存按钮缺失、帧率显示与解码类型误判、单应用能力读取失败、诊断状态误报等。
+26. 修复投屏控制细节：点击偏移、控制通道阻塞与堆积、滑动不跟手、分辨率变化后画面不同步、动画结束残影等问题。
+27. 修复音频与媒体异常：多次重启后采集进程抢占、AOSP 11 仅 AAC 无声、AOSP 16 音频服务崩溃拖垮画面、音量与静音时机。
+28. 其他修复：硬件编码长时间运行内存增长与多路冻结、旧组件冲突、日志重复刷屏、WebSocket／WebRTC 统计不准等。
+
+> 2026-12-17 收尾：首启说明、应用简介与「关于云匣」保留刻意保留的「原安卓模拟器（国内版）」表述；WebRTC 接收端抖动缓冲保持 30ms；登录页精简为账号框、密码框与登录按钮，不再显示本机账号提示。
+
+---
 ## 安装要求
 
 | 项目 | 最低要求 | 推荐配置 |
@@ -86,7 +124,7 @@
 | 存储 | 4 GB 可用 | 8 GB+（含镜像约 2GB） |
 | 网络 | 局域网 | — |
 
-> **依赖应用（两种架构都需要）**：本应用在应用清单中声明了依赖应用「binder_linux」（应用中心 appname = `binder_linux_driver`），用于提供容器化安卓必需的内核 binder 支持。请在应用中心先安装并启用该依赖应用；未安装或未启用时，应用中心会阻止安装/启用本应用并给出提示。x86 及尚未内建 binder 的内核由该依赖应用拉起内核模块并挂载 binderfs（飞牛 6.18.18 及以后内核已内建 binder，依赖应用仅作拉起与校验）。
+> **依赖应用（两种架构都需要）**：本应用在应用清单中声明了依赖应用「binder_linux」（应用中心 appname = `binder_linux_driver`），用于提供容器化 AOSP 必需的内核 binder 支持。请在应用中心先安装并启用该依赖应用；未安装或未启用时，应用中心会阻止安装/启用本应用并给出提示。x86 及尚未内建 binder 的内核由该依赖应用拉起内核模块并挂载 binderfs（飞牛 6.18.18 及以后内核已内建 binder，依赖应用仅作拉起与校验）。
 > **端口调整**：首次安装时可在安装向导中分别设置画面、TURN/STUN 和 ADB 对外端口；**升级不会改动端口**。安装后可用 `bash /vol1/@appcenter/androidemu/scripts/set_ports.sh --show` 查看，用 `--web 18445 --turn 3478 --adb 5556` 修改。三项端口不能重复；改完请同步调整路由器、防火墙或穿透工具。
 > **X86 设备**：GPU 直通按能力判定（renderD 节点 + 对应 Mesa/DRI 驱动、且非虚拟显卡）；满足条件才启用，否则自动回退软件渲染。
 > **ARM 设备**：Mali/Adreno 等有可用 panfrost/lima/freedreno 驱动时同样走 GPU 直通，驱动缺失才软件渲染；多数 ARM 内核已内建 binder/binderfs，但依赖应用「binder_linux」同样需要安装并启用。
@@ -95,10 +133,10 @@
 
 ### 资源分配规则（安装时按宿主硬件自动计算）
 
-安卓容器与画面服务容器的 CPU / 内存上限不是固定值，安装、升级、每次启用时都会按当前宿主硬件重算一次：
+redroid 容器与画面服务容器的 CPU / 内存上限不是固定值，安装、升级、每次启用时都会按当前宿主硬件重算一次：
 
 **CPU（redroid 容器）**
-- 2 核及以下：`cpus = 核数`（不额外限制，把能用的都给安卓）
+- 2 核及以下：`cpus = 核数`（不额外限制，把能用的都给 AOSP）
 - 3 核及以上：`cpus = 核数 − 1`（留 1 核给飞牛自身与画面服务）
 - 画面服务容器：`cpus = 核数 ÷ 2`（最少 1 核）
 
@@ -113,18 +151,18 @@
 
 常见机器的实际结果：
 
-| 宿主配置 | 安卓容器 | 画面服务 | 实测算例 |
+| 宿主配置 | redroid 容器 | 画面服务 | 实测算例 |
 |---|---|---|---|
 | 2 核 / 4GB | 2 核 / 2048MB | 1 核 / 768MB | 能开机，但跑重应用会卡 |
 | 4 核 / 8GB | 3 核 / 4750MB | 2 核 / 768MB | 日常够用 |
 | 8 核 / 16GB | 7 核 / 10316MB | 4 核 / 768MB | 宽裕 |
-| 16 核 / 32GB | 15 核 / 12288MB（封顶） | 8 核 / 768MB | 安卓用不到更多内存 |
+| 16 核 / 32GB | 15 核 / 12288MB（封顶） | 8 核 / 768MB | AOSP 用不到更多内存 |
 
 **低于最低配置的后果（实测，不是推测）**
 - **CPU 少于 2 核 / 虚拟化未开启**：Docker 会拒绝创建容器。典型报错是 `range of CPUs is from 0.01 to 2.00, as there are only 2 CPUs available`——说明资源校准没生效、compose 里还是模板兜底值 `cpus: "3.0"`。处理办法：编辑 `/vol1/@appcenter/androidemu/docker/docker-compose.yaml`，把 `cpus: "3.0"` 改为 `"2.0"` 或删掉该行，再回应用中心重试。
-- **内存 2GB**：安卓容器被压到 2048MB 下限，宿主几乎没有余量。表现为开机超过 5 分钟、切换应用卡死、已装应用被 lmkd 反复回收、容器被 OOM 杀掉后自动重启（`docker inspect` 的 RestartCount 会持续增长）。
+- **内存 2GB**：redroid 容器被压到 2048MB 下限，宿主几乎没有余量。表现为开机超过 5 分钟、切换应用卡死、已装应用被 lmkd 反复回收、容器被 OOM 杀掉后自动重启（`docker inspect` 的 RestartCount 会持续增长）。
 - **内存 4GB**：能开机正常使用，但同时跑飞牛其他服务或装 GMS 后，剩余内存不足，长时间使用会出现应用闪退。
-- **存储不足 4GB**：镜像约 2GB + 安卓数据 1.5~2GB，空间不足会导致镜像拉取失败或容器写入报错 `no space left on device`。
+- **存储不足 4GB**：镜像约 2GB + redroid 数据 1.5~2GB，空间不足会导致镜像拉取失败或容器写入报错 `no space left on device`。
 - **ARM 设备**：有可用 DRI 驱动时走 GPU 直通，否则软件渲染；不再固定降为 30fps/长边 960，分辨率与码率保持原生，低配 ARM 只能跑轻量应用。
 
 ---
@@ -147,7 +185,7 @@
 > - 连接顺序为局域网/公网 P2P 直连优先，失败后才尝试 TURN。安装向导自定义的 3478 是本机内置 STUN/TURN 的**对外端口**，不会关闭 P2P。
 > - 设置页的 STUN/TURN 地址是客户端要访问的服务器地址。若把本机端口改为 3479，应填写 `stun:域名或公网IP:3479`、`turn:域名或公网IP:3479?transport=udp`，并同时放行 `3479/TCP` 与 `3479/UDP`。
 > - Cloudflare 3478、Google 19302 等外部公共 STUN 不受本机自定义端口影响，可以填写多个地址作为备选。
-> - ADB 5556 由宿主机转发到安卓容器的 5555，非 Docker 映射，默认仅监听 `127.0.0.1`。
+> - ADB 5556 由宿主机转发到 redroid 容器的 5555，非 Docker 映射，默认仅监听 `127.0.0.1`。
 > - 18445、18446 在局域网内自动可用，无需额外配置；HTTPS 为自签名证书，浏览器首次访问需确认。
 > - 升级不会改动已设置的 HTTP / TURN / ADB 端口；如需手动调整，用 `bash /vol1/@appcenter/androidemu/scripts/set_ports.sh` 统一修改。
 > - 需要外网访问时，控制台映射 18445 或 18446；直连媒体还需映射 UDP 51000-51100 并设置 STUN。若使用内置 TURN，还需映射自定义 TURN TCP/UDP 端口及中继 UDP 端口段；也可填写自备 TURN。
@@ -159,7 +197,7 @@
 ### 方法一：飞牛应用中心（推荐）
 
 1. 打开飞牛 fnOS 应用中心
-2. 搜索「安卓模拟器」或「androidemu」
+2. 搜索「云匣」或「androidemu」
 3. 点击安装，按向导完成设置：
    - **谷歌服务（GMS）**：选择是否安装谷歌服务框架和 Play 商店（默认不安装，轻量稳定）
    - **分辨率**：可选，多端自动适配
@@ -171,13 +209,13 @@
 
 ### 方法二：手动安装 fpk
 
-1. 下载最新版 `androidemu_all_x.x.x.fpk`
+1. 下载最新版 `yunxia_all_4.0.0.fpk`（见 [GitHub Releases](https://github.com/lin1740/fnos-android-emulator/releases/latest)）
 2. 在飞牛应用中心选择「手动安装」，上传 fpk 文件
 3. 等待安装和镜像拉取完成
 
 ### 镜像加速（多源自动回退）
 
-安卓容器镜像与画面服务镜像都**不再依赖单一镜像名**。安装/升级时会先对下列加速源测速，优先用最快的那个拉取，失败自动换下一个：
+redroid 容器镜像与画面服务镜像都**不再依赖单一镜像名**。安装/升级时会先对下列加速源测速，优先用最快的那个拉取，失败自动换下一个：
 
 | 顺序 | 加速源 | 说明 |
 |---|---|---|
@@ -191,7 +229,7 @@
 
 **同一个镜像在本地会存在多个名字（tag 别名）**，这是设计使然，不是重复占用空间（指向同一 image ID）：
 
-| 用途 | 安卓容器镜像 |
+| 用途 | redroid 容器镜像 |
 |---|---|
 | 加速源规范化名 | `docker.fnnas.com/redroid/redroid:12.0.0-latest` |
 | 官方原名 | `redroid/redroid:12.0.0-latest` |
@@ -203,7 +241,7 @@
 - 想指定源：安装前设置环境变量 `ANDROIDEMU_MIRRORS="docker.fnnas.com docker.1ms.run"`（空格分隔，按顺序尝试），安装脚本会按你的列表走。
 - 全部源都失败时，请在飞牛「Docker → 镜像仓库 → 设置 → 加速源设置」里配置可用加速器后重试安装。
 
-> **下载速度说明**：首次安装需拉取约 2GB 的安卓容器镜像，晚间网络高峰期（通常 20:00-24:00）国际出口带宽紧张，下载速度较慢属正常现象，可耐心等待或换至白天重试。建议在飞牛「Docker → 镜像仓库 → 设置 → 加速源设置」中自行配置相应加速源提升速度。
+> **下载速度说明**：首次安装需拉取约 2GB 的 redroid 容器镜像，晚间网络高峰期（通常 20:00-24:00）国际出口带宽紧张，下载速度较慢属正常现象，可耐心等待或换至白天重试。建议在飞牛「Docker → 镜像仓库 → 设置 → 加速源设置」中自行配置相应加速源提升速度。
 
 ---
 
@@ -213,20 +251,22 @@
 
 GMS（Google Mobile Services，谷歌移动服务）是 Google 提供的一套专有服务组件，包括 Google Play 服务、Google Play 商店、Google 服务框架、Google 账户管理等。安装 GMS 后可使用 Play 商店下载应用、接收 Google 推送通知、使用基于 Google 服务的应用等。
 
-本应用的 GMS 为**可选安装**：安装向导中默认选择「不安装」，保持纯安卓系统，轻量稳定；用户需主动选择「安装」并确认法律声明后才会触发安装。应用安装包本身**不包含任何 GMS 二进制文件**，GMS 文件在安装时从独立的文件载体镜像中提取。
+本应用的 GMS 为**可选安装**：安装向导中默认选择「不安装」，保持纯 AOSP 系统，轻量稳定；用户需主动选择「安装」并确认法律声明后才会触发安装。应用安装包本身**不包含任何 GMS 二进制文件**，GMS 文件在安装时从独立的文件载体镜像中提取。
 
 ### 架构支持
 
 GMS 服务支持 x86_64 和 arm64 双架构，安装时自动检测系统架构（`uname -m`）并拉取对应版本：
 
-| 架构 | GMS 镜像 | 来源 |
-|------|----------|------|
-| x86_64 | `ghcr.io/lin1740/androidemu-gms:x86_64` | 从第三方 redroid 衍生镜像（whojk/redroid:12.0.0_mindthegapps）提取 |
-| arm64 | `ghcr.io/lin1740/androidemu-gms:arm64` | 从 MindTheGapps 12.1.0-arm64 官方包提取 |
+| 项目 | 说明 |
+|------|------|
+| 镜像仓库 | `ghcr.io/lin1740/androidemu-gms`（GHCR，公开可拉取） |
+| tag 规则 | `<AOSP 版本>-<架构>`，例如 `10-x86_64`、`11-x86_64`、`12-x86_64`、`15-arm64`；AOSP 12 额外兼容旧 tag `x86_64`／`arm64` |
+| 版本锁定 | 脚本会校验「载体版本 = 容器 AOSP 版本」，不一致直接拒绝安装并写明原因，不会跨版本硬装 |
+| 载体格式 | 统一为「成品文件树」（`system/{app,priv-app,framework,etc}` 或 `system/{product,system_ext}`），4.0.0 起不再使用 Open GApps 安装器格式 |
 
-- x86_64 版本：MindTheGapps 官方无 x86_64 预编译包，因此从已集成 GMS 的第三方 redroid 镜像中提取系统文件
-- arm64 版本：使用 MindTheGapps 官方发布的 arm64 安装包提取
-- 两个镜像均已推送至 GitHub Container Registry（GHCR），公开可拉取
+- 4.0.0 起 GMS 与所选 AOSP 版本、NAS 架构严格对应，不再固定安装 AOSP 12 组件
+- AOSP 11 的载体已于 2026-12-05 重建为成品树（digest `sha256:27bcc8be…`，约 231MB），11 现在可正常安装 GMS
+- AOSP 16 的容器依赖宿主内核 ashmem，内核不满足时容器无法启动（与 GMS 无关）
 
 ### 安装方式
 
@@ -236,20 +276,22 @@ GMS 服务支持 x86_64 和 arm64 双架构，安装时自动检测系统架构�
 
 **第 2 步：自动检测架构并拉取镜像**
 
-容器首次启动后，安装脚本自动检测系统架构，从 GHCR 拉取对应架构的 GMS 文件载体镜像（约 560-700MB）。拉取支持多源 fallback：
-1. 南京大学镜像 `ghcr.nju.edu.cn`
-2. DaoCloud 镜像 `docker.m.daocloud.io`
-3. GHCR 官方 `ghcr.io`
+容器首次启动后，安装脚本自动检测系统架构，从 GHCR 拉取对应架构的 GMS 文件载体镜像（约 230-700MB）。拉取支持多源 fallback，可用加速源在前、官方源兜底：
+1. `ghcr.milu.moe`
+2. `ghcr.1ms.run`
+3. `ghcr.chenby.cn`
+4. `ghcr.1panel.top` / `ghcr.amingg.com`（限流备选）
+5. GHCR 官方 `ghcr.io`
 
-> **下载速度说明**：GMS 镜像约 560-700MB，晚间网络高峰期下载速度较慢属正常现象，可耐心等待或换至白天重试。如拉取失败，脚本会自动尝试下一个镜像源。
+> **下载速度说明**：晚间网络高峰期下载速度较慢属正常现象。如拉取失败或超时，脚本会自动尝试下一个镜像源。安装成功后载体镜像会保留，切换 AOSP 版本重装时直接复用，无需重新下载。
 
 **第 3 步：提取文件并安装到系统分区**
 
-镜像拉取完成后，脚本通过 `docker create` 创建临时容器，用 `docker export | tar -x` 管道提取 GMS 文件，按 Android 12 分区结构复制到 `/system/priv-app/`、`/system/app/`、`/system/framework/`、`/system/etc/` 等目录，设置正确权限（chmod 644/755）。
+镜像拉取完成后，脚本通过 `docker create` 创建临时容器，用 `docker export` 导出到临时文件（超时 900 秒，不再使用容易早退的管道），再按 `gms/` → `system/` → 整包三种顶层布局解包，兼容 `product`／`system_ext` 布局；随后复制到 `/system/priv-app/`、`/system/app/`、`/system/framework/`、`/system/etc/` 等目录并设置权限（chmod 644/755）。校验改为统计 `.apk` 数量（少于 1 个即判失败），失败时打印真实原因与 APK 清单，不再一律报「镜像拉取失败」。
 
 **第 4 步：等待系统就绪并重启容器**
 
-脚本等待 `sys.boot_completed=1` 且 surfaceflinger/mediaserver/adbd 等核心服务就绪后，重启安卓容器使 GMS 生效。
+脚本等待 `sys.boot_completed=1` 且 surfaceflinger/mediaserver/adbd 等核心服务就绪后，重启 redroid 容器使 GMS 生效。
 
 **第 5 步：自动清理**
 
@@ -263,7 +305,7 @@ GMS 安装成功后，脚本自动删除 GMS 文件载体镜像（约 560-700MB�
 
 **方法一：查看应用列表**
 
-打开 fncast 面板，在安卓应用列表中应能看到「Play 商店」（Google Play Store）图标。
+打开 fncast 面板，在 AOSP 应用列表中应能看到「Play 商店」（Google Play Store）图标。
 
 **方法二：命令行检查**
 
@@ -296,7 +338,7 @@ A: 脚本会自动尝试多个镜像源（南京大学 → DaoCloud → GHCR 官
 
 **Q: 安装 GMS 后 fncast 面板反复连接/离线，过一会儿才正常？**
 
-A: 这是正常现象。GMS 安装完成后会重启安卓容器，容器重启后 GMS 核心组件（GmsCore、GoogleServicesFramework、Play 商店等）需要进行首次启动的 dex 优化、服务注册、权限初始化和网络握手，这个过程通常持续数分钟至十余分钟。期间面板会显示「正在连接」或反复离线重连，耐心等待即可，不要频繁刷新或重启容器。
+A: 这是正常现象。GMS 安装完成后会重启 redroid 容器，容器重启后 GMS 核心组件（GmsCore、GoogleServicesFramework、Play 商店等）需要进行首次启动的 dex 优化、服务注册、权限初始化和网络握手，这个过程通常持续数分钟至十余分钟。期间面板会显示「正在连接」或反复离线重连，耐心等待即可，不要频繁刷新或重启容器。
 
 **Q: 安装 GMS 后画面黑屏或启动不了怎么办？**
 
@@ -324,18 +366,18 @@ docker rmi ghcr.io/lin1740/androidemu-gms:arm64    # arm64
 **Q: GMS 和之前的 GMS 版镜像有什么区别？**
 
 A:
-- **旧 GMS 版（3.8.7 之前）**：直接使用第三方 whojk/redroid 镜像作为安卓容器，GPU host 模式与部分硬件不兼容导致黑屏
-- **新版 GMS（3.8.7+）**：始终使用官方 redroid 标准版镜像作为安卓容器，GPU 模式正常；安装时自动检测架构，从独立的 GMS 文件载体镜像中提取文件安装到系统分区，不会有黑屏问题；应用包本身不包含 GMS 二进制文件
+- **旧 GMS 版（3.8.7 之前）**：直接使用第三方 whojk/redroid 镜像作为 redroid 容器，GPU host 模式与部分硬件不兼容导致黑屏
+- **新版 GMS（3.8.7+）**：始终使用官方 redroid 标准版镜像作为 redroid 容器，GPU 模式正常；安装时自动检测架构，从独立的 GMS 文件载体镜像中提取文件安装到系统分区，不会有黑屏问题；应用包本身不包含 GMS 二进制文件
 
 ### 卸载与重装
 
-- **卸载应用**：在飞牛应用中心点击「卸载」，可选择是否保留数据。保留数据时，安卓容器内的应用和数据不会丢失，但 GMS 服务会随容器一起移除
+- **卸载应用**：在飞牛应用中心点击「卸载」，可选择是否保留数据。保留数据时，redroid 容器内的应用和数据不会丢失，但 GMS 服务会随容器一起移除
 - **重新安装**：重新安装时在向导中再次选择「安装 GMS」，脚本会重新拉取 GMS 镜像并安装
 - **仅移除 GMS 不重装**：目前不支持单独卸载 GMS，如需移除 GMS 需卸载应用后重新安装并选择「不安装 GMS」
 
 ### 法律声明
 
-GMS（Google Mobile Services）是 Google LLC 的专有软件，受著作权法和相关国际条约保护。本应用安装包本身不包含任何 GMS 二进制文件，仅在用户主动选择「安装 GMS 服务」后，运行时从独立的 GMS 文件载体镜像中提取文件安装到安卓容器。
+GMS（Google Mobile Services）是 Google LLC 的专有软件，受著作权法和相关国际条约保护。本应用安装包本身不包含任何 GMS 二进制文件，仅在用户主动选择「安装 GMS 服务」后，运行时从独立的 GMS 文件载体镜像中提取文件安装到 redroid 容器。
 
 - GMS 的使用需遵守 Google 的相关服务条款和隐私政策
 - 本项目未获得 Google 的官方授权或 MADA 认证，GMS 的分发和使用可能存在法律风险，仅限个人学习和研究用途
@@ -366,7 +408,7 @@ https://<NAS_IP>:18446
 
 通过飞牛官方远程域名访问时：
 - ✅ 控制台、登录、文件管理、终端可经 HTTPS 反向代理使用
-- ⚠️ 飞牛反向代理只透传 TCP，WebRTC 媒体（UDP）无法穿过；外网投屏需要自备 STUN/TURN，并通过环境变量配置
+- ⚠️ 飞牛反向代理只透传 TCP，WebRTC 媒体（UDP）无法穿过；外网投屏需要 TURN 中继（4.0.0 内置可配置 TURN，默认对外端口 3478、中继段 50000-50029；也可自备）
 - ⚠️ 帧率和延迟受上行带宽与中继质量影响
 
 ### 飞牛 APP
@@ -380,13 +422,13 @@ https://<NAS_IP>:18446
 如果你有公网 IP 或使用内网穿透（如 frp、ZeroTier、Tailscale 等）：
 - ✅ 将 18445（HTTP）或 18446（HTTPS）映射到外网，可打开控制台并使用 WebRTC 信令
 - ✅ 需要在「投屏设置」中将「外网访问地址（WebRTC 媒体流）」设置为你的公网域名或 IP
-- ⚠️ 3.9.9 不再内置 TURN；两端无法 P2P 直连时，请自备 STUN/TURN 并放通对应端口，否则会一直转圈或黑屏
+- ⚠️ 两端无法 P2P 直连时走 TURN 中继：4.0.0 内置可配置 STUN/TURN（默认对外端口 3478，中继媒体端口段 50000-50029），也可填写自备 TURN；相关端口需在路由器／防火墙放行，否则会一直转圈或黑屏
 
 #### 外网访问专项说明（重要）
 
 **飞牛官方远程域名（xxx.fnos.net）的限制：**
 - 飞牛反向代理**只透传 TCP**，WebRTC 的 UDP 媒体流无法通过
-- 因此通过飞牛远程域名访问时，控制台可用，但默认无法直接投屏；需要自备 TURN 中继
+- 因此通过飞牛远程域名访问时，控制台可用，但默认无法直接投屏；需要 TURN 中继（内置或自备）
 - 文件管理、终端等依赖 WebRTC DataChannel 的功能，在外网通常也不可用
 
 **推荐的外网访问方案（功能最完整）：**
@@ -402,20 +444,49 @@ local_port = 18445
 remote_port = 18445
 ```
 
-配置后通过 `http://<你的域名>:18445` 访问控制台。WebRTC 媒体是否能直连取决于两端 NAT；不能直连时请配置自备 TURN。
+配置后通过 `http://<你的域名>:18445` 访问控制台。WebRTC 媒体是否能直连取决于两端 NAT；不能直连时使用内置 TURN（放行 3478 TCP/UDP 与 50000-50029 UDP）或自备 TURN。
 
 ---
 
-## 默认账号
+## 局域网直连与 OVS 说明
 
- fncast 投屏服务默认登录账号：
+安装向导「网络访问方式」里可以选「开启局域网直连」。开启后应用会用 macvlan 给 redroid 容器分配一个局域网独立 IP，局域网设备（含飞牛 APP）可以直接发现并访问容器，外网访问不受影响。
 
-| 项目 | 值 |
+**但有一种情况会被自动跳过：宿主开启了 OVS（Open vSwitch，飞牛「虚拟机」功能会用到）。**
+
+- 判定条件（满足任一即跳过）：
+  - `ovs-vsctl list-br` 能列出网桥；
+  - 默认路由网卡名带 `-ovs` 后缀或以 `ovs` 开头（实测机型为 `enp3s0-ovs`）。
+- 跳过后的表现：
+  - 容器保持 Docker bridge（NAT）网络，例如 `androidemu_default` / `172.19.0.2`；
+  - 宿主上不会出现 macvlan 接口，也不会创建 `androidemu_lan` 网络；
+  - 安装日志只有一行：`lan_bridge: 默认路由网卡是 OVS 虚拟口（enp3s0-ovs）→ 局域网直连不支持，已跳过（保持 NAT，不影响使用）`。
+- 影响范围：**只影响「局域网直连」这一项**。面板、投屏、ADB、文件中心、终端、外网访问都照常工作（走宿主端口映射）；受影响的是「局域网设备直接访问容器 IP」「飞牛 APP 靠广播／mDNS 自动发现」这类能力。
+- 为什么要跳过：在 OVS 虚拟口上创建 macvlan 能建出来但接不通，会让容器引用一个不可用网络，应用启用／升级阶段直接失败，因此脚本选择明确跳过而不是硬试。
+- 如何确认自己是否被跳过：
+
+```bash
+grep lan_bridge /var/apps/androidemu/var/install.log
+docker network ls | grep androidemu
+ip -br addr | grep -i ovs
+```
+
+- 如何真正用上局域网直连：关闭飞牛的 OVS／虚拟机网络（让默认路由回到物理网卡）后重新安装，或在应用中心重新执行一次启用；也可以保持现状用 NAT，功能不受影响。
+- 现状提示：向导页说明文字已写明「飞牛 OVS 开启时会自动跳过」，但**面板与安装完成页目前不会额外提示**，属于已知不足（见「已知限制」）。
+
+---
+## 登录账号
+
+fncast 投屏服务的控制台账号在**安装向导「控制台账号」**里设定：两项都必填，不填不能进入下一步；装完直接用这组账号密码登录，**没有默认账号**，也不需要事后强制改密。
+
+| 项目 | 说明 |
 |------|-----|
-| 用户名 | `admin` |
-| 密码 | `admin` |
+| 用户名 | 向导里填写的控制台账号：3~32 位，只能用字母、数字、下划线、点和短横线 |
+| 密码 | 向导里填写的控制台密码：8~64 位，须同时包含字母和数字；admin、12345678 这类弱口令和 1234、abcd 这类连续片段会被拒绝 |
 
-> 通过飞牛统一网关访问时会自动注入登录态，无需手动输入。直接访问 18445/18446 端口时需要手动登录，首次登录后必须更改密码。
+> 通过飞牛统一网关访问时会自动注入登录态，无需手动输入。直接访问 18445/18446 端口时用这组账号登录；需要更换时登录后到「设置 → 账号与安全」修改。
+>
+> 升级或重装并保留数据时会沿用已有控制台账号，不会覆盖成安装向导里新填的账号；登录页只保留账号框、密码框与登录按钮。忘记旧密码可在 NAS 上执行 `cmd/reset_admin` 重置。
 
 ---
 
@@ -424,8 +495,7 @@ remote_port = 18445
 ### 1. 登录
 
 - 通过飞牛应用中心点击「打开」进入，自动注入登录态
-- 直接访问 `http://<NAS_IP>:18445` 或 `https://<NAS_IP>:18446` 时，使用默认账号 `admin` / `admin` 登录
-- 首次登录后必须修改密码
+- 直接访问 `http://<NAS_IP>:18445` 或 `https://<NAS_IP>:18446` 时，用安装向导里设定的控制台账号登录（没有默认账号）
 
 ### 2. 主界面
 
@@ -433,7 +503,7 @@ remote_port = 18445
 
 | 区域 | 功能 |
 |------|------|
-| 设备卡片 | 显示运行中的安卓容器，点「连接」进入投屏 |
+| 设备卡片 | 显示运行中的 redroid 容器，点「连接」进入投屏 |
 | 工具栏 | 返回 / 主页 / 菜单 / 音量 / 旋转 / 截图 / 全屏 |
 | 文件中心 | 上传、下载、新建目录、删除文件 |
 | 终端 | 白名单命令执行（非任意 shell） |
@@ -448,8 +518,8 @@ remote_port = 18445
 
 ### 4. 投屏操作
 
-- **单击**：鼠标左键点击 = 安卓触摸
-- **滑动**：按住左键拖动 = 安卓滑动手势
+- **单击**：鼠标左键点击 = AOSP 触摸
+- **滑动**：按住左键拖动 = AOSP 滑动手势
 - **键盘输入**：直接打字输入到当前聚焦的输入框
 - **返回 / 主页 / 菜单 / 音量 / 旋转 / 截图 / 全屏**：使用画面工具栏
 - 手机端为响应式布局，窄屏自动切换底部导航
@@ -463,7 +533,7 @@ remote_port = 18445
 ### 6. 终端（ADB 调试）
 
 1. 打开「终端」，选择目标设备
-2. 输入白名单内的安卓 shell 命令，例如：
+2. 输入白名单内的 AOSP shell 命令，例如：
 
    ```
    pm list packages
@@ -474,7 +544,7 @@ remote_port = 18445
 
 ### 7. 文件管理
 
-- 「文件中心」可浏览、上传、下载、删除安卓设备内的文件
+- 「文件中心」可浏览、上传、下载、删除 AOSP 设备内的文件
 - 路径受白名单限制，禁止目录穿越
 
 ### 8. 常见操作速查
@@ -491,7 +561,7 @@ remote_port = 18445
 
 ## ADB 连接
 
-> **重要说明**：ADB 是 Android 调试通道，**只用于执行命令、安装 APK、调试，不传输画面**。查看安卓画面请通过浏览器面板（`http://<NAS_IP>:18445` 或 `https://<NAS_IP>:18446`）。3.9.9 画面服务内置 scrcpy 通道，但面板使用的是应用自己的受控连接，不需要也不建议再开第三方 scrcpy 客户端。
+> **重要说明**：ADB 是 AOSP 调试通道，**只用于执行命令、安装 APK、调试，不传输画面**。查看 AOSP 画面请通过浏览器面板（`http://<NAS_IP>:18445` 或 `https://<NAS_IP>:18446`）。3.9.9 画面服务内置 scrcpy 通道，但面板使用的是应用自己的受控连接，不需要也不建议再开第三方 scrcpy 客户端。
 
 > **adbd 自愈**：redroid 镜像的 adbd 不是开机自启的。3.9.2 起开机巡检每轮都会检查，未运行就立即拉起（实测停掉后 10 秒内恢复），所以升级、去 root 画像、崩溃自愈导致容器重启后，ADB 通道会自己回来，不需要手动处理。
 
@@ -529,7 +599,7 @@ ss -tln | grep 5556
 
 应显示 `0.0.0.0:5556`，表示已监听所有网卡。
 
-### 二、连接安卓容器
+### 二、连接 redroid 容器
 
 **第 4 步：从电脑连接**
 
@@ -541,15 +611,15 @@ adb connect <NAS_IP>:5556
 
 连接成功会显示 `connected to <NAS_IP>:5556`。
 
-**第 5 步：进入安卓 shell**
+**第 5 步：进入 AOSP shell**
 
 ```bash
 adb shell
 ```
 
-进入后即可执行安卓命令（如 `pm list packages` 查看已安装应用）。
+进入后即可执行 AOSP 命令（如 `pm list packages` 查看已安装应用）。
 
-> 也可以不连 ADB，直接在 fncast 面板的「终端」中使用安卓 shell。
+> 也可以不连 ADB，直接在 fncast 面板的「终端」中使用 AOSP shell。
 
 > ⚠️ **安全提醒**：ADB 无密码验证，用完后建议改回 `ADB_BIND=127.0.0.1` 并重启转发，避免端口长期暴露。
 
@@ -559,7 +629,7 @@ adb shell
 
 1. 在 fncast 面板点击「文件」或「上传」
 2. 选择 APK 文件上传
-3. 在安卓容器中点击文件管理器中的 APK 进行安装
+3. 在 redroid 容器中点击文件管理器中的 APK 进行安装
 
 > **注意**：本应用为 x86_64 架构，镜像已内置 ARM 翻译层，大多数 ARM 应用可运行；但含反模拟器检测/复杂 JIT 的 ARM64 应用可能启动即闪退（属翻译层能力边界）。
 
@@ -575,13 +645,13 @@ fncast 以单个宿主进程运行，采集与编码按低延迟调度；参考 
 
 ### 2. 后台服务精简
 
-容器启动后自动禁用以下不必要的安卓系统服务，释放 CPU 和内存：
+容器启动后自动禁用以下不必要的 AOSP 系统服务，释放 CPU 和内存：
 - 蓝牙服务（`com.android.bluetooth`、`com.android.bluetoothmidiservice`）— 容器无蓝牙硬件
 - NFC 服务（`com.android.nfc`）— 容器无 NFC 硬件
 - 打印服务（`com.android.printspooler`）— 容器无需打印
 - 备份服务（`com.android.backupconfirm`、`com.android.sharedstoragebackup`）— 容器无需备份
 
-> **注意**：`com.android.location.fused`（位置融合服务）不能禁用，它是 LocationManagerService 的依赖项，禁用会导致 system_server 崩溃，安卓无法启动。
+> **注意**：`com.android.location.fused`（位置融合服务）不能禁用，它是 LocationManagerService 的依赖项，禁用会导致 system_server 崩溃，AOSP 无法启动。
 
 ### 3. CPU 动态调频
 
@@ -593,7 +663,7 @@ fncast 以单个宿主进程运行，采集与编码按低延迟调度；参考 
 
 ### 4. 串口控制台默认关闭
 
-安卓串口控制台（`androidboot.console=0`）默认关闭，减少内核日志输出带来的性能损耗。开发者如需调试可手动开启（见下文）。
+AOSP 串口控制台（`androidboot.console=0`）默认关闭，减少内核日志输出带来的性能损耗。开发者如需调试可手动开启（见下文）。
 
 ### 5. GPU 硬件加速
 
@@ -637,7 +707,7 @@ deploy:
 
 ## 应用兼容性（如实分级）
 
-本应用基于 x86_64 安卓容器 + ARM 翻译层运行 Android 应用，兼容性存在明确边界，按实测结果分级说明（随版本持续更新）：
+本应用基于 x86_64 redroid 容器 + ARM 翻译层运行 AOSP 应用，兼容性存在明确边界，按实测结果分级说明（随版本持续更新）：
 
 ### ✅ 支持（正常运行）
 
@@ -659,13 +729,13 @@ deploy:
 | 反模拟器检测应用 | 酷安 | 检测到容器/模拟器环境后主动退出 |
 | 依赖自身 SDK 稳定性的应用 | 哔哩哔哩（部分版本） | 应用自身崩溃上报模块在容器环境下异常 |
 
-> 以上为 x86 安卓容器方案的共性边界（Android-x86 / BlissOS 等同类方案同样存在）。请按实际需求评估适用场景：本应用定位为安卓环境的挂机、自动化与工具类使用场景，社交类应用不在支持范围内。
+> 以上为 x86 redroid 容器方案的共性边界（AOSP-x86 / BlissOS 等同类方案同样存在）。请按实际需求评估适用场景：本应用定位为 AOSP 环境的挂机、自动化与工具类使用场景，社交类应用不在支持范围内。
 
 ## 硬件直通与硬件加速能力
 
-本应用把宿主 GPU 的**图形**能力直通给安卓容器（GPU host 模式：`/dev/dri` 设备直通 + 共享宿主 mesa/驱动栈），按平台能力自动选路线、自动回退，无需用户干预。
+本应用把宿主 GPU 的**图形**能力直通给 redroid 容器（GPU host 模式：`/dev/dri` 设备直通 + 共享宿主 mesa/驱动栈），按平台能力自动选路线、自动回退，无需用户干预。
 
-> **视频硬件编码与硬件解码均已提供，且默认开启**：3.9.9 起内置宿主 GPU 硬件编码与基于上游 v0.2.0 的 H.264/HEVC/VP9 VA-API 解码组件。两者都在运行时按 `vainfo` 报告的**实际能力**决定：驱动不支持、宿主未授予包用户 `/dev/dri/renderD*` 访问权、或 VA-API 没有对应入口时，自动回退软件编解码，不影响出图。编码尺寸上限按驱动分档（现代 Intel/AMD 可到 3840×2160，传统 radeon 驱动保守取 1920×1088），可用 `hwenc.maxsize` 覆盖。硬编可在安装向导关闭；硬解可执行 `hwenc_ctl.sh decode off` 关闭。实际状态以 `hwenc.status` / `hwenc.decode` 为准。
+> **视频硬件编码与硬件解码均已提供，且默认开启**：3.9.9 起内置宿主 GPU 硬件编码与基于上游的 H.264/HEVC/VP9 VA-API 解码组件，4.0.0 已升级到上游 redroid-hwenc v0.4.0。两者都在运行时按 `vainfo` 报告的**实际能力**决定：驱动不支持、宿主未授予包用户 `/dev/dri/renderD*` 访问权、或 VA-API 没有对应入口时，自动回退软件编解码，不影响出图。编码尺寸上限按驱动分档（现代 Intel/AMD 可到 3840×2160，传统 radeon 驱动保守取 1920×1088），可用 `hwenc.maxsize` 覆盖。硬编可在安装向导关闭；硬解可执行 `hwenc_ctl.sh decode off` 关闭。实际状态以 `hwenc.status` / `hwenc.decode` 为准。
 
 ### 1. 视频硬编解码（三层架构）
 
@@ -756,7 +826,7 @@ docker exec -u 0 androidemu-android setprop persist.sys.serialconsole 0
 │  │  android         │  │  (宿主侧服务)    │  │
 │  │  (redroid)       │  │                 │  │
 │  │                  │  │  HTTP  :18445   │  │
-│  │  Android 12      │  │  HTTPS :18446   │  │
+│  │ AOSP 12      │  │  HTTPS :18446   │  │
 │  │  ADB :5555       │  │  fncast HTTP    │  │
 │  │  bridge 网络     │  │  非 root 用户    │  │
 │  │  privileged      │  │                 │  │
@@ -781,15 +851,15 @@ androidemu 从硬件到浏览器画面共经过 **3 个核心翻译/转换层**�
 
 ### 第 1 层：容器化层（Docker）
 
-- 不是全虚拟机，而是**进程级容器隔离**，Android 用户态直接运行在宿主 Linux 内核上
+- 不是全虚拟机，而是**进程级容器隔离**，AOSP 用户态直接运行在宿主 Linux 内核上
 - 与宿主共享同一个内核，**不翻译 CPU 指令**，性能接近原生
-- 提供文件系统、网络、进程隔离；安卓容器以 `privileged` 模式运行（redroid 上游官方要求，用于 binder 设备访问）
+- 提供文件系统、网络、进程隔离；redroid 容器以 `privileged` 模式运行（redroid 上游官方要求，用于 binder 设备访问）
 
 ### 第 2 层：GPU 渲染翻译层
 
 | 模式 | 适用场景 | 原理 | 帧率 |
 |------|----------|------|------|
-| GPU 直通（host） | X86/ARM 有可用 DRI 驱动 | Android 的 OpenGL ES 指令直接发给宿主 GPU 驱动，几乎无翻译开销 | 上限 45fps，常见 18～30fps |
+| GPU 直通（host） | X86/ARM 有可用 DRI 驱动 | AOSP 的 OpenGL ES 指令直接发给宿主 GPU 驱动，几乎无翻译开销 | 上限 45fps，常见 18～30fps |
 | 软件渲染（swiftshader） | 无 GPU / 驱动缺失 / 虚拟显卡 | **swiftshader** 把 OpenGL ES 指令翻译成 CPU 指令执行，有翻译开销 | 上限 30fps，常见 15～25fps |
 
 - 安装脚本按能力检测：有 `renderD` 节点且对应 Mesa/DRI 驱动齐全、非 vmwgfx/virtio_gpu 时才用 GPU 直通，否则自动回退软件渲染
@@ -797,20 +867,20 @@ androidemu 从硬件到浏览器画面共经过 **3 个核心翻译/转换层**�
 
 ### 第 3 层：画面采集与编码层
 
-- **scrcpy** 通过 Android 的 surfaceflinger 采集画面帧（异常时回退 `screenrecord`）
-- 编码成 **H.264** 视频流，默认原生 576×1280（`FNCAST_MAX_SIZE=1280`）、码率 2.5～10Mbps
-- 通过 **WebRTC** 传输到浏览器；媒体优先 P2P 直连，3.9.9 不再内置 TURN 中继
+- **scrcpy** 通过 AOSP 的 surfaceflinger 采集画面帧（异常时回退 `screenrecord`）
+- 编码成 **H.264** 视频流，采集长边默认 960（4.0.0 起，可在设置页改为 1088／1280／1600／1920）、码率 2.5～10Mbps
+- 通过 **WebRTC** 或 **WebSocket** 传输到浏览器；WebRTC 不可用时自动先切 WebSocket，仍失败才降为 MJPEG 兼容画面
 - 浏览器解码后显示，**系统媒体音已启用**（`audio_source=output`，Opus 回传；Codec2 软件编码由 `audio_fix.py` 守护巡检）
 
 ### 第 4 层：ABI 指令集翻译层（libndk_translation）
 
 - x86 镜像内置 Google 的 **libndk_translation**，通过 Native Bridge 机制把 ARM 指令翻译到 x86 执行
-- 当前配置（Android 12 镜像）：`ro.dalvik.vm.native.bridge=libnb.so`（指向 `libndk_translation.so`），`ro.enable.native.bridge.exec=1`
-- **实际可用的是 64 位 ARM（arm64-v8a）**：Android 12 的官方镜像只带 64 位翻译层，`/system/lib/libndk_translation.so` 与 `libnb.so` 的 32 位部分均不存在
+- 当前配置（AOSP 12 镜像）：`ro.dalvik.vm.native.bridge=libnb.so`（指向 `libndk_translation.so`），`ro.enable.native.bridge.exec=1`
+- **实际可用的是 64 位 ARM（arm64-v8a）**：AOSP 12 的官方镜像只带 64 位翻译层，`/system/lib/libndk_translation.so` 与 `libnb.so` 的 32 位部分均不存在
 - `armeabi-v7a`（32 位 ARM）**能安装但无法运行**：应用可以正常装上、显示图标，启动时因缺少 32 位翻译层失败（`dlopen` 报 `is for EM_ARM (40) instead of EM_386`，或进程初始化阶段崩溃）。京东、小红书、今日头条这类只发 32 位包的应用属于此列，换 64 位安装包即可
-- 32 位翻译层并非无解：已从 Google 官方 **Android 11（API 30）x86_64** 镜像中提取完整的 32 位 + 64 位翻译层（`libndk_translation.so`、22 个 proxy 库、`lib/arm` 与 `lib64/arm64` guest 库、`bin/arm{,_64}/linker`、`ndk_translation.rc` 与 `binfmt_misc` 配置），在 Android 11 容器上实测可正常运行 32 位应用（京东、小红书均可启动）。**跨版本不成立**：把 Android 11 的翻译层塞进 Android 12 容器，能开机、能装包，但应用进程初始化即崩溃（`libndk_translation.so` 的 `AppProcessPostInit` 触发 SIGSEGV）。该能力目前不随包提供、也未排期，属于后续评估项——理论上按上面的方式可行，落地要等后续版本
+- 32 位翻译层并非无解：已从 Google 官方 **AOSP 11（API 30）x86_64** 镜像中提取完整的 32 位 + 64 位翻译层（`libndk_translation.so`、22 个 proxy 库、`lib/arm` 与 `lib64/arm64` guest 库、`bin/arm{,_64}/linker`、`ndk_translation.rc` 与 `binfmt_misc` 配置），在 AOSP 11 容器上实测可正常运行 32 位应用（京东、小红书均可启动）。**跨版本不成立**：把 AOSP 11 的翻译层塞进 AOSP 12 容器，能开机、能装包，但应用进程初始化即崩溃（`libndk_translation.so` 的 `AppProcessPostInit` 触发 SIGSEGV）。该能力目前不随包提供、也未排期，属于后续评估项——理论上按上面的方式可行，落地要等后续版本
 - 镜像内**不包含** libhoudini（Intel 的另一套方案，闭源，需自行获取）与 QEMU translator（仅有相关属性文件，非实际翻译器）
-- ARM 设备：Android arm64 原生运行，无需翻译层
+- ARM 设备：AOSP arm64 原生运行，无需翻译层
 
 ### 完整数据流
 
@@ -821,7 +891,7 @@ androidemu 从硬件到浏览器画面共经过 **3 个核心翻译/转换层**�
 WebRTC 接收 H.264 流 ←── P2P（可选自备 TURN） ←── scrcpy 编码 ←── surfaceflinger 采集
     │                                                          │
     │                                                          ▼
-    │                                                   Android 12 (redroid)
+    │                                                  AOSP 12 (redroid)
     │                                                          │
     │                                                          ▼
     │                                                   GPU 渲染翻译层
@@ -852,7 +922,7 @@ cat /var/apps/androidemu/config/privilege
 # 宿主侧：本应用是否有以 root 运行的进程（期望无输出）
 ps -eo user,pid,args | grep -E '/@appcenter/androidemu|/var/apps/androidemu' | grep '^root'
 
-# 容器内：Android 系统服务的身份（容器命名空间）
+# 容器内：AOSP 系统服务的身份（容器命名空间）
 docker top androidemu-android | awk 'NR>1 && $1=="root"' | head
 ```
 
@@ -864,9 +934,9 @@ docker top androidemu-android | awk 'NR>1 && $1=="root"' | head
 | `boot_guard` / `fncast_daemon` / `audio_fix` 等守护脚本 | `docker-androidemu` |
 | fncast 投屏服务（视频/音频/输入） | `docker-androidemu`（宿主侧，非 root） |
 | 后台 dexopt 排程 | 容器内 `shell`（uid 2000） |
-| Android 系统服务（init / netd / vold / installd / ueventd / storaged / zygote） | 容器内 `root`（系统运行必需） |
+| AOSP 系统服务（init / netd / vold / installd / ueventd / storaged / zygote） | 容器内 `root`（系统运行必需） |
 
-Android 系统服务这一行属**容器命名空间内**的进程，不是宿主侧进程。容器内 root 无法操作宿主：没有宿主目录的可写挂载，没有额外 capability，另有自定义 seccomp 过滤 `insmod` / `kexec` / `reboot` / `swapon` 等。
+AOSP 系统服务这一行属**容器命名空间内**的进程，不是宿主侧进程。容器内 root 无法操作宿主：没有宿主目录的可写挂载，没有额外 capability，另有自定义 seccomp 过滤 `insmod` / `kexec` / `reboot` / `swapon` 等。
 
 **若需要「用户拿不到 root」**：安装向导选「无 root」档——功能全部可用，但容器内不留 su、`adb root` 被系统拒绝、ADB 转发只绑 127.0.0.1，运行期由 `scripts/root_lockdown.sh` 持续复核（状态见 `var/root-lockdown.status`）。
 
@@ -875,9 +945,9 @@ Android 系统服务这一行属**容器命名空间内**的进程，不是宿�
 | 应用 | `run-as` | 容器 | 容器内 root 进程 |
 |---|---|---|---|
 | OpenCode 1.19.x（已上架） | `package` | 无容器（CLI + unix socket） | 0 |
-| 本应用 | `package` | `android`（特权，redroid 必需） | `android` 内为 Android 系统服务（init/netd/vold/installd/ueventd/storaged/zygote），跑 Android 必然存在；fncast 在宿主侧以包用户运行 |
+| 本应用 | `package` | `android`（特权，redroid 必需） | `android` 内为 AOSP 系统服务（init/netd/vold/installd/ueventd/storaged/zygote），跑 AOSP 必然存在；fncast 在宿主侧以包用户运行 |
 
-差异来自产品形态：OpenCode 不运行 Android 用户态，因此没有 Android 系统进程；本应用要跑安卓，`init`/`netd`/`vold` 等必须由 root 启动。应用自身与其全部辅助进程（网关、守护、fncast、dexopt 排程）在宿主侧均为非 root。
+差异来自产品形态：OpenCode 不运行 AOSP 用户态，因此没有 AOSP 系统进程；本应用要跑 AOSP，`init`/`netd`/`vold` 等必须由 root 启动。应用自身与其全部辅助进程（网关、守护、fncast、dexopt 排程）在宿主侧均为非 root。
 
 ---
 
@@ -887,13 +957,13 @@ Android 系统服务这一行属**容器命名空间内**的进程，不是宿�
 
 | 级别 | 内容 | 适用 |
 |---|---|---|
-| **无 root**（最严格） | 功能全开（安卓、投屏、ADB 装应用都正常）；但容器内不留 `su`、`adbd` 不以 root 运行、`adb root` 被系统拒绝、ADB 转发强制只绑 `127.0.0.1`；容器内高危系统调用仍按 denylist 拒绝。运行期由 `scripts/root_lockdown.sh` 幂等复核 | 不想让任何人（包括自己）从外部拿到容器 root 的场景 |
-| **仅必要权限**（默认） | 保留自定义 seccomp 过滤：禁止加载/卸载内核模块、`kexec`、重启整机、开关交换分区、修改系统时间、直接访问 IO 端口。安卓正常使用（开机、投屏、音频、ADB、安装应用、运行游戏）不受影响 | 绝大多数用户 |
+| **无 root**（最严格） | 功能全开（AOSP、投屏、ADB 装应用都正常）；但容器内不留 `su`、`adbd` 不以 root 运行、`adb root` 被系统拒绝、ADB 转发强制只绑 `127.0.0.1`；容器内高危系统调用仍按 denylist 拒绝。运行期由 `scripts/root_lockdown.sh` 幂等复核 | 不想让任何人（包括自己）从外部拿到容器 root 的场景 |
+| **仅必要权限**（默认） | 保留自定义 seccomp 过滤：禁止加载/卸载内核模块、`kexec`、重启整机、开关交换分区、修改系统时间、直接访问 IO 端口。AOSP 正常使用（开机、投屏、音频、ADB、安装应用、运行游戏）不受影响 | 绝大多数用户 |
 | **全部权限** | 解除上述过滤（`seccomp=unconfined`），容器内可执行这些高危操作 | 明确知道后果、NAS 只有自己使用的调试场景 |
 
 - 选择结果会写到 `/vol1/@appdata/androidemu/root-level`，升级和后续启用都会沿用，不会因为重启被重置；想改级别就重新安装并在向导里改选。
-- **三档的安卓容器都以 Docker 特权模式运行**——这是 redroid 跑 Android 的硬性前提（非特权容器 `/sys` 只读，`system_server`、`installd`、`netd` 会直接崩溃，系统起不来；已实测，即使给足全部 capability 与设备权限也一样）。因此「无 root」档的含义是**关闭用户可达的 root 入口**（无 su、`adb root` 被拒、ADB 只绑本机），而不是不使用特权容器；应用本体在所有档位都不申请宿主 root。向导里已明确提示：不接受可以取消安装。
-- 本应用**不申请宿主 root**：应用本体 `run-as=package`，宿主侧不存在以 root 常驻的本应用进程；安装、升级、卸载过程也不会创建任何以 root 身份运行的临时容器（删除数据在应用自带的安卓容器内完成、由包用户收尾；显卡节点的放权也在应用自己的容器内进行，不改宿主设备权限、不额外起容器）。容器内的 root 只在该容器命名空间内生效，与宿主机 root 是两回事。
+- **三档的 redroid 容器都以 Docker 特权模式运行**——这是 redroid 跑 AOSP 的硬性前提（非特权容器 `/sys` 只读，`system_server`、`installd`、`netd` 会直接崩溃，系统起不来；已实测，即使给足全部 capability 与设备权限也一样）。因此「无 root」档的含义是**关闭用户可达的 root 入口**（无 su、`adb root` 被拒、ADB 只绑本机），而不是不使用特权容器；应用本体在所有档位都不申请宿主 root。向导里已明确提示：不接受可以取消安装。
+- 本应用**不申请宿主 root**：应用本体 `run-as=package`，宿主侧不存在以 root 常驻的本应用进程；安装、升级、卸载过程也不会创建任何以 root 身份运行的临时容器（删除数据在应用自带的 redroid 容器内完成、由包用户收尾；显卡节点的放权也在应用自己的容器内进行，不改宿主设备权限、不额外起容器）。容器内的 root 只在该容器命名空间内生效，与宿主机 root 是两回事。
 - 选择后可在容器内核对：`docker exec androidemu-android grep Seccomp /proc/1/status`——「仅必要权限」为 `Seccomp: 2`，「全部权限」为 `Seccomp: 0`。
 
 ---
@@ -904,10 +974,10 @@ Android 系统服务这一行属**容器命名空间内**的进程，不是宿�
 
 ### 1. 特权容器（privileged）
 
-- **现状**：仅 `androidemu-android`（redroid 安卓主容器）使用 `privileged: true`；fncast 是宿主侧普通进程，以包用户非特权运行，不再有独立的画面服务容器
-- **必要性**：redroid 上游（remote-android/redroid-doc）官方部署方式即要求 `--privileged`，Android 依赖内核 binder 通信，容器需要挂载/访问 binder 设备并创建设备节点
+- **现状**：仅 `androidemu-android`（redroid AOSP 主容器）使用 `privileged: true`；fncast 是宿主侧普通进程，以包用户非特权运行，不再有独立的画面服务容器
+- **必要性**：redroid 上游（remote-android/redroid-doc）官方部署方式即要求 `--privileged`，AOSP 依赖内核 binder 通信，容器需要挂载/访问 binder 设备并创建设备节点
 - **非特权方案已实测不可行**：非特权 + device_cgroup_rule + 挂载 binderfs + cap-add=ALL + seccomp=unconfined，容器以 ExitCode 0 静默退出、无法开机（redroid-doc issue #591 至今为开放议题）
-- **影响面控制**：特权仅作用于容器内部（容器内 root = Android 系统自身初始化所需），不等于宿主 root；应用本体以 `docker-androidemu` 用户运行，不申请宿主 root
+- **影响面控制**：特权仅作用于容器内部（容器内 root = AOSP 系统自身初始化所需），不等于宿主 root；应用本体以 `docker-androidemu` 用户运行，不申请宿主 root
 
 ### 2. 应用本体非 root 运行
 
@@ -917,7 +987,7 @@ Android 系统服务这一行属**容器命名空间内**的进程，不是宿�
 
 ### 3. 网络模式（3.9.9：fncast 宿主服务 + Docker 端口）
 
-- `androidemu-android` 使用 bridge 网络运行安卓；fncast 在宿主侧监听 18445（HTTP）与 18446（HTTPS），不占用额外容器
+- `androidemu-android` 使用 bridge 网络运行 AOSP；fncast 在宿主侧监听 18445（HTTP）与 18446（HTTPS），不占用额外容器
 - 3.9.9 媒体优先 P2P 直连，复杂 NAT 可使用内置可配置 TURN，也可填写用户自备 TURN
 - **影响面**：对外仅 18445/18446（控制台与信令）+ 5556（ADB，默认仅本机）；容器仍不使用 privileged；TLS 由 fncast 自签证书或前置反代提供
 
@@ -955,7 +1025,7 @@ Android 系统服务这一行属**容器命名空间内**的进程，不是宿�
 
 ### 8. TUN 设备与 VPN/代理应用兼容性
 
-- **现状**：v3.8.8 起在安卓容器中挂载 `/dev/net/tun` 虚拟网络设备，安装脚本自动检测并创建宿主机 tun 设备
+- **现状**：v3.8.8 起在 redroid 容器中挂载 `/dev/net/tun` 虚拟网络设备，安装脚本自动检测并创建宿主机 tun 设备
 - **用途**：仅用于兼容需要虚拟网络接口的应用（如企业远程办公、合法 VPN 服务等），作用域仅限于容器内部，不影响宿主机网络安全
 - **安全声明**：本应用不鼓励、不支持任何利用代理或 VPN 工具违反国家通信管理法律法规的行为；使用者应自行遵守所在地法律法规，因违法使用产生的一切责任由使用者自行承担
 - **权限影响**：tun 是 Linux 标准虚拟网络设备，不新增宿主权限，不突破容器隔离边界
@@ -963,8 +1033,8 @@ Android 系统服务这一行属**容器命名空间内**的进程，不是宿�
 ### 9. SELinux、容器内 root 与 seccomp 加固说明（3.8.9 更新）
 
 - **SELinux 状态**：容器内 `getenforce` 返回 `Disabled`。原因是飞牛默认内核**未加载 SELinux LSM**（实测 `/sys/kernel/security/lsm` = `capability,landlock,lockdown,yama,bpf,apparmor,ima,evm`，宿主 LSM 体系是 AppArmor），容器内也看不到 `/sys/fs/selinux`。因此 SELinux 在本应用层面**无法启用**（不是"没补"，是内核未提供该模块）；强行用 redroid 启动参数指定 enforcing 会拦截容器内系统服务、导致容器无法启动（3.8.8 实测已回退）
-- **容器内 root 的实际边界（如实说明）**：安卓主容器 `androidemu-android` 因 redroid 上游要求必须 `privileged`（非特权方案实测无法进入启动流程，见 [redroid-doc #591](https://github.com/remote-android/redroid-doc/issues/591)）。因此容器内 root **不等于**普通非特权容器的 root：Docker 在 privileged 下会解除默认 seccomp/AppArmor 约束，且 `cap_drop`、device 规则都**不再生效**（实测 CapEff 仍为全量 `0x1ffffffffff`）。本应用的收敛做法是：①直通设备裁剪到 `/dev/dri`、`/dev/binder`、`/dev/net/tun` 三个必需项；②用自定义 seccomp 把最危险的系统调用挡回 `EPERM`（见下条）
-- **3.8.9 seccomp 加固**：`docker-compose.yaml` 的 redroid 服务挂 `security_opt: seccomp=<应用目录>/docker/androidemu-redroid-seccomp.json`（默认放行 + 拒绝下列调用：`init_module`/`finit_module`/`delete_module` 内核模块加载、`kexec_load`/`kexec_file_load` 换内核、`reboot` 重启整机、`swapon`/`swapoff`、`acct`、`iopl`/`ioperm`、`settimeofday`/`clock_settime` 改系统时间）。这些调用在容器内原本可直接作用于整台 NAS（例如容器内重启会重启 NAS、改时间会影响 NAS 上其它服务），现一律被拒。实测：容器内 `Seccomp: 2`、`insmod` 返回 Operation not permitted；Android 正常开机、投屏/音频（Codec2 Opus）/ADB/APK 安装/容器停止与重建全部正常
+- **容器内 root 的实际边界（如实说明）**：AOSP 主容器 `androidemu-android` 因 redroid 上游要求必须 `privileged`（非特权方案实测无法进入启动流程，见 [redroid-doc #591](https://github.com/remote-android/redroid-doc/issues/591)）。因此容器内 root **不等于**普通非特权容器的 root：Docker 在 privileged 下会解除默认 seccomp/AppArmor 约束，且 `cap_drop`、device 规则都**不再生效**（实测 CapEff 仍为全量 `0x1ffffffffff`）。本应用的收敛做法是：①直通设备裁剪到 `/dev/dri`、`/dev/binder`、`/dev/net/tun` 三个必需项；②用自定义 seccomp 把最危险的系统调用挡回 `EPERM`（见下条）
+- **3.8.9 seccomp 加固**：`docker-compose.yaml` 的 redroid 服务挂 `security_opt: seccomp=<应用目录>/docker/androidemu-redroid-seccomp.json`（默认放行 + 拒绝下列调用：`init_module`/`finit_module`/`delete_module` 内核模块加载、`kexec_load`/`kexec_file_load` 换内核、`reboot` 重启整机、`swapon`/`swapoff`、`acct`、`iopl`/`ioperm`、`settimeofday`/`clock_settime` 改系统时间）。这些调用在容器内原本可直接作用于整台 NAS（例如容器内重启会重启 NAS、改时间会影响 NAS 上其它服务），现一律被拒。实测：容器内 `Seccomp: 2`、`insmod` 返回 Operation not permitted；AOSP 正常开机、投屏/音频（Codec2 Opus）/ADB/APK 安装/容器停止与重建全部正常
 - **缩小攻击面的既有措施**：ADB 5556 默认仅绑定 `127.0.0.1`（需在面板手动开放；镜像为 userdebug 构建，即"连上 5556 即容器 root"，用完建议关闭）；容器内 `su` 在六个常见路径（`/system/bin`、`/system/xbin`、`/sbin` 等）均不存在（比收紧权限位更彻底，容器重建后仍保持）；容器内不预置 Magisk；应用本体以 `docker-androidemu` 用户（run-as=package）运行，无任何宿主 root 常驻进程
 - **剩余风险（不粉饰）**：若容器内 root 被取得（例如自行开放 ADB 后从外部连入，或安装了带提权漏洞的来路不明 APK），其能力**不止于容器内部**——privileged 容器的 `/dev` 中包含宿主设备节点（磁盘、`/dev/mem` 等），这是上游 redroid 强制 privileged 带来的固有属性，Docker 层面无法在保留 privileged 的前提下收窄（`cap_drop` 无效，已实测）。3.8.9 的 seccomp 过滤封掉了其中最直接的逃逸/破坏路径，但无法消除该固有属性。因此请：不要把本应用端口直接暴露到公网；ADB 只在局域网按需开放、用完即关；只安装可信来源的 APK
 - **自查命令**（容器运行中，可自行核对）：
@@ -974,7 +1044,7 @@ Android 系统服务这一行属**容器命名空间内**的进程，不是宿�
   ss -tln | grep 5556                                                    # 期望 127.0.0.1
   cat /vol1/@appdata/androidemu/security.status                          # 部署时自动留痕
   ```
-- **与飞牛审核的关系**：飞牛安全审核关注应用是否以宿主 root 运行、是否突破容器隔离影响宿主机。本应用容器内 root 是 Android 系统运行的必要条件（redroid 上游技术要求），应用本体不申请宿主 root；对容器内 root 的收敛措施与剩余风险如上，全部可在设备上复现核对
+- **与飞牛审核的关系**：飞牛安全审核关注应用是否以宿主 root 运行、是否突破容器隔离影响宿主机。本应用容器内 root 是 AOSP 系统运行的必要条件（redroid 上游技术要求），应用本体不申请宿主 root；对容器内 root 的收敛措施与剩余风险如上，全部可在设备上复现核对
 
 ---
 
@@ -994,13 +1064,13 @@ sh /vol1/@appcenter/androidemu/scripts/fncast_daemon.sh status
 ```
 若 `boot_guard.log` 仍有「画面服务进程不在」，说明装的不是 3.9.9 修复版，升级即可。
 
-### Q: 手机飞牛 APP 应用中心安装时弹出「无法安装 安卓模拟器（国内版）- 未知错误」
+### Q: 手机飞牛 APP 应用中心安装时弹出「无法安装 云匣 - 未知错误」
 
 A: 这是飞牛 **手机 APP 端**应用中心的通用报错，发生在应用中心层面（还未执行安装脚本），不是本应用的问题。
 
 **可能原因与解决方法：**
 1. **优先用网页版安装**：在电脑浏览器打开飞牛管理页面，通过网页版应用中心安装。手机 APP 端应用中心偶发此类「未知错误」，网页版通常正常
-2. **检查磁盘空间**：安卓镜像约 2GB，加上临时文件需至少 4GB 空闲空间
+2. **检查磁盘空间**：redroid 镜像约 2GB，加上临时文件需至少 4GB 空闲空间
 3. **重启飞牛 APP**：完全关闭 APP 后重新打开再试
 4. **手动安装**：下载 fpk 安装包，通过网页版「手动安装」上传安装
 
@@ -1025,7 +1095,7 @@ A: 优先检查 **依赖应用「binder_linux」**是否已安装并启用：
 
 若已安装驱动（或 ARM 设备本身支持）但仍弹出此错误，请务必通过下方「问题反馈」章节中的任一链接反馈，并提供 /var/apps/androidemu/var/uninstall_init.log 或对应的安装日志，以便排查具体原因。
 
-### Q: 安装时提示「应用 安卓模拟器（国内版）安装失败。原因：执行应用回调脚本异常。」
+### Q: 安装时提示「应用 云匣 安装失败。原因：执行应用回调脚本异常。」
 
 A: 这是飞牛应用中心在执行安装回调脚本（install_callback）时出错导致的，常见原因及排查：
 
@@ -1110,7 +1180,7 @@ A: 这是飞牛 nginx 网关找不到后端服务时的默认提示，**不是�
 
 **最常见原因：刚安装/刚启动，后端服务还没起来**
 
-安卓容器首次启动需要 1-2 分钟（下载镜像、初始化、启动系统服务），此时 Go 网关或 fncast 尚未就绪，飞牛网关直接返回 502。**等待 1-2 分钟后刷新页面即可**。
+redroid 容器首次启动需要 1-2 分钟（下载镜像、初始化、启动系统服务），此时 Go 网关或 fncast 尚未就绪，飞牛网关直接返回 502。**等待 1-2 分钟后刷新页面即可**。
 
 **按版本区分：**
 
@@ -1154,7 +1224,7 @@ A: fncast 在 18446 上使用自签证书（保存在应用数据目录 `fncast.
 
 A: 常见原因及排查：
 
-**1. 查看安卓容器日志**
+**1. 查看 redroid 容器日志**
 
 ```bash
 docker logs androidemu-android
@@ -1164,7 +1234,7 @@ docker logs androidemu-android
 
 | 日志关键词 | 原因 | 解决方法 |
 |-----------|------|---------|
-| 与 `gpu`、`dri`、`SurfaceFlinger` 相关的报错 | GPU 直通失败 | 见下文「安卓容器内存很低」中的 GPU 修复命令 |
+| 与 `gpu`、`dri`、`SurfaceFlinger` 相关的报错 | GPU 直通失败 | 见下文「redroid 容器内存很低」中的 GPU 修复命令 |
 | `out of memory`、`lowmemory` | 内存不足 | 关闭其他应用，至少保留 2GB 可用内存 |
 | `binder`、`binderfs` 相关报错 | binder 支持缺失 | 先在应用中心安装并启用依赖应用 `binder_linux`（`binder_linux_driver`） |
 
@@ -1232,7 +1302,7 @@ A: 这是 NAS 的 Docker 无法访问镜像仓库导致的（约 2GB 的 Redroid
 
 A: 这是正常现象，不是 bug。
 
-**原因：** GMS 安装完成后会重启安卓容器，容器重启过程中系统需要重新初始化 GMS 核心组件（GmsCore、GoogleServicesFramework、Play商店等），这些组件会在后台进行：
+**原因：** GMS 安装完成后会重启 redroid 容器，容器重启过程中系统需要重新初始化 GMS 核心组件（GmsCore、GoogleServicesFramework、Play商店等），这些组件会在后台进行：
 - 首次启动的 dex 优化（dex2oat）
 - Google 服务框架注册和权限初始化
 - Play 商店的应用列表同步
@@ -1352,7 +1422,7 @@ A: **v3.7.0+ 用户**：打开应用页面，如果上游服务暂时不可用�
 - **健康状态**：自动检测 boot 状态、运行时长、是否 OOM、surfaceflinger/agent 是否运行
 - **一键修复按钮**：
   - 「修复GPU/画面」：自动 chmod /dev/dri + 重启 surfaceflinger（解决 GPU 权限问题导致的画面卡住）
-  - 「重启安卓容器」：重启整个安卓容器
+  - 「重启 redroid 容器」：重启整个 redroid 容器
   - 「重启画面服务」：只重启 surfaceflinger，不影响容器内其他进程
 
 **所有版本通用排查步骤：**
@@ -1366,7 +1436,7 @@ A: **v3.7.0+ 用户**：打开应用页面，如果上游服务暂时不可用�
    docker ps --filter name=androidemu
    ```
 
-   查看安卓是否启动完成：
+   查看 AOSP 是否启动完成：
    ```bash
    docker exec androidemu-android getprop sys.boot_completed
    ```
@@ -1377,15 +1447,15 @@ A: **v3.7.0+ 用户**：打开应用页面，如果上游服务暂时不可用�
    ```
 5. 若以上方法均无效，请将软件卡顿的截图或录屏，以及 Docker 容器中复制的日志打包为文本文档，通过下方反馈渠道任选一项进行反馈
 
-### Q: 安卓容器内存很低（<300MB）、设备一直不在线
+### Q: redroid 容器内存很低（<300MB）、设备一直不在线
 
-A: 正常 Android 12 启动后内存应在 300MB 以上（单个安卓容器内的系统占用，不含宿主其他服务）。若容器在运行但内存只有 100-200MB，说明安卓系统未完成启动（`boot_completed != 1`），agent 无法部署，设备会一直不在线。按以下步骤排查：
+A: 正常 AOSP 12 启动后内存应在 300MB 以上（单个 redroid 容器内的系统占用，不含宿主其他服务）。若容器在运行但内存只有 100-200MB，说明 AOSP 系统未完成启动（`boot_completed != 1`），agent 无法部署，设备会一直不在线。按以下步骤排查：
 
 > ⚠️ **先看自动诊断，不要用 `docker logs` 排查**：本应用为省性能关闭了串口控制台（`androidboot.console=0`），因此 **`docker logs androidemu-android` 恒为空是正常的**（实测 0 字节、0 行），`docker logs | grep error` 只会一片空白——这不是故障，也不是"没有日志"。真实启动日志只存在于容器内 logcat。
 > **3.8.9 起新增「开机守护」**（`scripts/boot_guard.sh`）：持续巡检 boot 状态，把诊断（含真实 logcat 证据）写入 `/var/apps/androidemu/var/boot_diag.status`；**并在有明确 GPU/DRM 崩溃证据时自动回退软件渲染并重建容器**（一次性），通常无需人工干预。
 > **GPU 检测**：安装时读取 `/sys/class/drm/card*/device/uevent` 的 `DRIVER`，识别到虚拟显卡（`vmwgfx` / `virtio_gpu` / `bochs` / `simpledrm` / `qxl` / `cirrus` / `vboxvideo` 等）或占位节点时**直接预置软件渲染**，不再进入 GPU 直通；开机守护在 90 秒内发现 `surfaceflinger` 反复重启也会提前回退。旧版本残留的「已回退」标记现在会与当前渲染模式做一致性校验，不会再挡死自愈。
-> **画面服务重建策略**：看护发现画面端口（默认 18445）未监听时不会立刻重建，而是要求「端口持续不通满 90 秒」并且期间没有命中「用户停用」「安卓容器刚重建（120 秒内）」这两类信号，才执行重建。这样做的原因是飞牛停用会先停画面服务、后停安卓容器，停用全过程最长可达一分钟：若在窗口内重建，用户会看到「点了停用、面板却还能打开」。代价是真实故障的自愈时间最长约 1.5 分钟（正常情况下画面容器自身的重启策略会在几秒内恢复，看护只是兜底）。
-> **端口与日志归属**：画面端口以 `/var/apps/androidemu/var/ports.conf` 的实际值为准，自定义端口后安卓侧巡检同样按该值判断；`docker/.env` 与 `var/*.log` 在安装、升级收尾统一交还应用用户，保证后台守护（以应用用户运行）能继续读写。
+> **画面服务重建策略**：看护发现画面端口（默认 18445）未监听时不会立刻重建，而是要求「端口持续不通满 90 秒」并且期间没有命中「用户停用」「redroid 容器刚重建（120 秒内）」这两类信号，才执行重建。这样做的原因是飞牛停用会先停画面服务、后停 redroid 容器，停用全过程最长可达一分钟：若在窗口内重建，用户会看到「点了停用、面板却还能打开」。代价是真实故障的自愈时间最长约 1.5 分钟（正常情况下画面容器自身的重启策略会在几秒内恢复，看护只是兜底）。
+> **端口与日志归属**：画面端口以 `/var/apps/androidemu/var/ports.conf` 的实际值为准，自定义端口后 AOSP 侧巡检同样按该值判断；`docker/.env` 与 `var/*.log` 在安装、升级收尾统一交还应用用户，保证后台守护（以应用用户运行）能继续读写。
 
 **1. 确认启动状态：**
 ```bash
@@ -1403,11 +1473,11 @@ bash /var/apps/androidemu/scripts/boot_guard.sh status
 
 | 诊断结论 / 关键词 | 原因 | 修复方法 |
 |------------------|------|---------|
-| `privileged=false` | 容器丢了特权（Android 无法初始化） | 应用中心「停用 → 启用」重建容器；仍不行请反馈 |
+| `privileged=false` | 容器丢了特权（AOSP 无法初始化） | 应用中心「停用 → 启用」重建容器；仍不行请反馈 |
 | logcat 里有 `binder` 报错、`container_binder` 为空 | 内核 binder 不可用 | 应用中心安装并启用依赖应用 `binder_linux`，再 `docker restart androidemu-android` |
 | `logcat_gpu_drm_hits` 很大 / `EGLConfig` / `Failed to open /dev/dri` | GPU 直通在容器内失败 | 守护会自动回退软件渲染并重建；也可执行下方 GPU 修复命令 |
 | `out of memory`、`lowmemory` | 内存不足 | 关闭其他应用，至少保留 2GB 可用内存 |
-| `zygote` 反复重启 | 系统服务崩溃 | 删除数据卷重新初始化（会清空安卓数据）：`docker compose -p androidemu down && docker volume rm androidemu-data && docker compose -p androidemu up -d` |
+| `zygote` 反复重启 | 系统服务崩溃 | 删除数据卷重新初始化（会清空 redroid 数据）：`docker compose -p androidemu down && docker volume rm androidemu-data && docker compose -p androidemu up -d` |
 
 > 反馈启动问题时请直接附上 `boot_diag.status` 的内容（它已包含容器状态、privileged/设备、binder、GPU 命中数与 logcat 关键行），无需再手工收集。
 
@@ -1428,7 +1498,7 @@ docker exec -u 0 androidemu-android sh -c 'setprop ctl.restart surfaceflinger'
 sleep 60
 ```
 
-第 4 步：确认安卓启动完成
+第 4 步：确认 AOSP 启动完成
 ```bash
 docker exec androidemu-android getprop sys.boot_completed
 ```
@@ -1444,7 +1514,7 @@ tail -30 /vol1/@appdata/androidemu/fncast.log
 
 3.9.9 不再需要注入任何第三方 agent；画面服务由 fncast 直接通过 scrcpy 连接容器，`health` 返回 `ok` 即正常。若 `status` 显示 stopped 但进程实际存在，3.9.9 会按进程名补写 pid，不会重复启动。
 
-### Q: 安卓容器启动很慢（超过5分钟）、内存波动大、系统不稳定
+### Q: redroid 容器启动很慢（超过5分钟）、内存波动大、系统不稳定
 
 A: v3.8.3 之前的版本存在 lmkd（低内存杀手）阈值过低的问题：默认最高阈值仅 315MB，对大内存系统过于激进，导致启动期频繁杀空进程、系统服务反复重启，表现为启动慢、内存在 2.0-2.5GB 波动、设备长时间不在线。
 
@@ -1469,7 +1539,7 @@ A: 3.9.9 的媒体走 fncast 自建连接，不再依赖 TURN/PUBLIC_IP。按顺
 
 ### Q: 没有声音 / 声音很小
 
-A: 3.9.9 回传的是**安卓系统播放声音**（`audio_source=output`，Opus），不含麦克风。按顺序检查：
+A: 3.9.9 回传的是**AOSP 系统播放声音**（`audio_source=output`，Opus），不含麦克风。按顺序检查：
 
 1. 连接设置里确认音频开关已打开
 2. 同时检查容器内媒体音量与浏览器/系统音量（最终音量是两者相乘）
@@ -1484,7 +1554,7 @@ A: 飞牛反向代理只透传 TCP，WebRTC 媒体（UDP）无法直接穿过，
 
 ### Q: 文件中心上传的 APK 怎么删除 / 安装失败怎么手动装？
 
-A: 3.9.9 的文件中心不再使用第三方投屏容器的下载目录，上传文件落在安卓容器 `/data/local/tmp`，可直接管理：
+A: 3.9.9 的文件中心不再使用第三方投屏容器的下载目录，上传文件落在 redroid 容器 `/data/local/tmp`，可直接管理：
 
 ```bash
 # 查看已上传的 APK
@@ -1499,7 +1569,7 @@ docker exec androidemu-android pm install -r /data/local/tmp/你的应用.apk
 
 ### Q: 如何卸载
 
-A: 在飞牛应用中心点击「卸载」，向导里可勾选**「删除数据」**：勾选后安卓数据卷、应用数据目录与容器会被彻底清除，卸载日志保留在 `/tmp/androidemu-uninstall.log` 便于事后排查；不勾选则保留安卓数据，下次重装继续使用，且 32 位 ARM 系统库集会一并保留复用，无需重新下载。
+A: 在飞牛应用中心点击「卸载」，向导里可勾选**「删除数据」**：勾选后 redroid 数据卷、应用数据目录与容器会被彻底清除，卸载日志保留在 `/tmp/androidemu-uninstall.log` 便于事后排查；不勾选则保留 redroid 数据，下次重装继续使用，且 32 位 ARM 系统库集会一并保留复用，无需重新下载。
 
 
 ### Q: 安装/更新中途取消后无法重新安装
@@ -1522,30 +1592,34 @@ docker rm -f androidemu-android 2>/dev/null
 3.9.1 及之前版本存在音频修复守护的锁竞争缺陷（容器重启后 Opus 编码器修复可能长时间无法执行），3.9.2 已修复：守护会等待重试并在必要时无锁执行修复，容器重启后音频编码器自动恢复。如仍遇到，升级到 3.9.2+ 即愈；也可手动执行 `bash /vol1/@appcenter/androidemu/scripts/audio_watchdog.sh fix` 立即修复。
 
 ### Q: 应用的 root 检测会命中吗？容器内是 root 吗？
-容器内系统层以 root 运行（容器化安卓的技术必需，仅限容器命名空间内），但 3.9.2 起自动应用「新手机」去 root 画像：删除镜像自带 su、构建属性调整为 user/release-keys/非 debuggable（开机巡检自动执行、重启持久）。绝大多数应用的 root 检测（找 su 文件/Magisk 特征）不会命中；对安装的应用不提供 root；应用本体在宿主侧全部以专用账号运行，不申请宿主 root。
+容器内系统层以 root 运行（容器化 AOSP 的技术必需，仅限容器命名空间内），但 3.9.2 起自动应用「新手机」去 root 画像：删除镜像自带 su、构建属性调整为 user/release-keys/非 debuggable（开机巡检自动执行、重启持久）。绝大多数应用的 root 检测（找 su 文件/Magisk 特征）不会命中；对安装的应用不提供 root；应用本体在宿主侧全部以专用账号运行，不申请宿主 root。
 
-### Q: 支持哪些安卓版本？GMS 支持哪些版本？
-自 3.9.4 起**安装向导不再提供「安卓系统版本」选择，系统固定为 Android 12**（12 的适配与验证最充分；除 12 外的版本未经充分适配，不应向用户暴露）。GMS 载体镜像当前仅提供 Android 12 双架构（x86_64 为官方源重建），与固定版本一致；本仓库中其余版本的 GMS 载体保留备用，未来若恢复版本选择可直接启用。
+### Q: 支持哪些 AOSP 版本？GMS 支持哪些版本？
+4.0.0 起**安装向导恢复「AOSP 系统版本」选择，可选 AOSP 11～16，默认 AOSP 12**；升级时保留你已选的版本，不会被改回 12。镜像按 NAS 架构（amd64／arm64）自动匹配对应 redroid 镜像。
+
+GMS 载体按「版本 + 架构」严格对应（tag 形如 `11-x86_64`），跨版本安装会被拒绝。实测结论：11／12／15 的 GMS 可正常安装；13／14 的载体与 15 同为 `product`／`system_ext` 布局，4.0.0 已修复提取逻辑；16 受宿主内核 ashmem 限制，容器本身可能起不来（与 GMS 无关）。
+
+各版本差异与已知限制见「已知限制」：AOSP 11 镜像缺少 H.264 软编库，无硬编可用时投屏无画面。
 
 ### Q: 安装了新应用，为什么桌面上看不到？
 3.9.2 起会自动补：开机巡检每 60 秒对比已安装的第三方应用与桌面（Launcher3 `favorites`），发现有应用没上桌面就自动补一格（4×4 网格找空位，不改动已有布局）。所以面板或 ADB 装完应用后，最多 1 分钟图标就会出现在主屏。两种例外：一是桌面网格已经排满，脚本会停手并写日志（`/vol1/@appdata/androidemu/app_desktop.log`），腾出位置后下一轮自动补；二是启动器被系统回收、巡检刚好没赶上，等下一轮即可。仍看不到时可在桌面上滑打开应用抽屉，或长按抽屉里的图标手动固定到桌面。
 
 ### Q: GPU 加速支持哪些硬件？OpenGL/Vulkan 呢？
 
-> 虚拟显卡（VMware SVGA / virtio-gpu / VirtualBox 等）及无真实 DRM 驱动的环境不再尝试 GPU 直通，安装阶段直接切换软件渲染（swiftshader，30fps 上限），分辨率与码率保持原生，避免 `surfaceflinger` 反复崩溃导致安卓无法开机、面板长期 0 台在线。
+> 虚拟显卡（VMware SVGA / virtio-gpu / VirtualBox 等）及无真实 DRM 驱动的环境不再尝试 GPU 直通，安装阶段直接切换软件渲染（swiftshader，30fps 上限），分辨率与码率保持原生，避免 `surfaceflinger` 反复崩溃导致 AOSP 无法开机、面板长期 0 台在线。
 OpenGL ES 渲染：主流 ARM SoC（Mali/Adreno/VideoCore）与 x86 AMD/Intel 均为硬件加速（实测 Mali Panfrost GLES 3.1、AMD radeonsi GLES 3.2）；x86 NVIDIA 装专有驱动时容器内无 DRI 节点，自动回退软件渲染。Vulkan：镜像内置 9 个厂商 HAL（intel/hasvk/radeon/nouveau/panfrost/freedreno/broadcom/virtio/lvp），现代硬件自动启用硬件 Vulkan（实测 Mali Panfrost 激活），旧设备回退软件 Vulkan。视频编解码见上一条（全软件）。
 
 ### 技术说明与开发踩坑
 
 以下是开发过程中验证过的关键技术结论，供二次开发参考：
 
-- **com.android.location.fused 不能禁用**：它是 LocationManagerService 的依赖项，禁用会导致 system_server 崩溃，安卓无法启动
+- **com.android.location.fused 不能禁用**：它是 LocationManagerService 的依赖项，禁用会导致 system_server 崩溃，AOSP 无法启动
 - **androidboot.use_memfd=1 在 redroid 12 上不安全**：会导致 LocationManagerService 崩溃，init 杀掉 zygote，内存从 600-700MB 降到 400MB，容器无法启动
 - **检测依赖应用应检测设备节点而非目录名**：应用中心显示名和实际目录名可能不一致，检测 `/dev/binder` 比检测 `/var/apps/binder_linux_driver` 更可靠
 - **BusyBox su 会重置环境变量**：非 root 改造时不能用 su -c 内部 export 传递环境变量，应直接在 docker-compose environment 中设置
 - **禁用蓝牙要用 pm disable 而非 svc disable**：svc disable 会被系统自动重启，pm disable 才能禁用
 - **fnOS Docker 无宿主回环能力**：bridge 容器无法访问宿主局域网 IP，ADB 端口需要用 socat 转发
-- **redroid 安卓主容器必须 privileged**：上游官方要求，非特权方案实测无法开机，但仅作用于容器内部，应用本体不申请宿主 root
+- **redroid AOSP 主容器必须 privileged**：上游官方要求，非特权方案实测无法开机，但仅作用于容器内部，应用本体不申请宿主 root
 - **升级脚本必须健壮**：飞牛升级流程先执行旧版本 uninstall_init，任何命令失败或 stdout 输出都会导致「执行脚本出错且原因未知」，必须 set +e + 输出重定向 + 所有命令 || true
 - **CRLF 行尾会导致 Linux 脚本报错**：所有 shell/Python 脚本必须使用 LF 行尾，否则会出现 `$'\r': command not found`
 - **应用本体降权需注意进程间通信**：gateway.py 降权后 `is_mine(pid)` 只能检查当前用户进程，音频守护也必须降权到同一用户，否则会被反复拉起
@@ -1555,12 +1629,12 @@ OpenGL ES 渲染：主流 ARM SoC（Mali/Adreno/VideoCore）与 x86 AMD/Intel �
 - **OPUS 编码器靠 Codec2 启用**：redroid 镜像内 opus 库（/system/lib64/libcodec2_soft_opusenc.so）与 swcodec 的 c2.android.opus.encoder 均存在，但默认未启用 Codec2 软件编解码器；3.8.9 通过 setprop debug.stagefright.ccodec=1 + c2software=1 并重启 media 服务启用（无需再注入 OMX 别名，旧的 media_codecs_google_audio.xml 方案已弃用）
 - **privileged 下 cap_drop 无效，seccomp 才是可用的收敛手段**：实测 `privileged: true` + `cap_drop` 时容器内 CapEff 仍是全量 `0x1ffffffffff`（Docker 记录 CapDrop 但不生效），因此无法用减能力的方式给 privileged 容器收窄权限；但 `security_opt: seccomp=<profile>` 在 privileged 下**会生效**（容器内 `Seccomp: 2`），3.8.9 即用此方式屏蔽内核模块加载/kexec/reboot/swap/改时间等调用
 - **no-new-privileges 本应用未启用**：实测该选项会破坏 redroid 容器内进程权限（音视频编码异常），故未启用；提权防护改由“ADB 仅绑 127.0.0.1 + 收紧容器内 userdebug su + fncast 以包用户非特权运行 + redroid 容器自定义 seccomp 过滤”实现
-- **keystore 修复必须容忍文件不存在**：`/data/misc/keystore/persistent.sqlite` 是 keystore2（Android 11+）的库；若按「属主不对=损坏」判，Android 9/10（无此文件）会被判损坏 → 每 60 秒删库重启容器 → 无限重启循环。3.8.9 起改为「文件不存在=不适用，跳过」
+- **keystore 修复必须容忍文件不存在**：`/data/misc/keystore/persistent.sqlite` 是 keystore2（AOSP 11+）的库；若按「属主不对=损坏」判，没有该文件的更早系统会被判损坏 → 每 60 秒删库重启容器 → 无限重启循环。3.8.9 起改为「文件不存在=不适用，跳过」
 - **网关资源改写正则要容忍子目录**：上游前端资源从 `/assets/<name>.js` 换成 `/assets/js/chunk-*.js` 时，扁平正则会让 `?v=` 缓存戳失效（旧 chunk 被缓存）；3.8.9 起字符类含 `/`，是严格超集
-- **`docker logs` 恒为空是设计结果，不是故障**：compose 设了 `androidboot.console=0`（3.3.6 为省性能关闭串口控制台），Android 启动日志只进**容器内 logcat**（实测 docker logs 0 字节、logcat 1.4 万行）。因此任何"grep docker logs 找启动错误"的检测都会永久失效——3.8.9 之前旧 watchdog 的 GPU 自动回退就是这么失效的（且回退后还重建错了容器）。启动问题请用 `bash scripts/boot_guard.sh once` 与 `var/boot_diag.status`
+- **`docker logs` 恒为空是设计结果，不是故障**：compose 设了 `androidboot.console=0`（3.3.6 为省性能关闭串口控制台），AOSP 启动日志只进**容器内 logcat**（实测 docker logs 0 字节、logcat 1.4 万行）。因此任何"grep docker logs 找启动错误"的检测都会永久失效——3.8.9 之前旧 watchdog 的 GPU 自动回退就是这么失效的（且回退后还重建错了容器）。启动问题请用 `bash scripts/boot_guard.sh once` 与 `var/boot_diag.status`
 - **开机卡死要有持续守护，不能只靠一次性检查**：`fix_gpu_perms.sh` 只在安装流程跑一次，错过窗口（容器还没起 / 崩溃还没发生）就不再补救；3.8.9 起由 `boot_guard.sh` 持续巡检，判定依据是「boot 卡住超阈值 **且** logcat 有 GPU/DRM 证据」，两个条件同时满足才自动回退软件渲染并重建 **redroid** 容器（一次性标记防循环）
-- **镜像版本必须单一可信源，禁止在多处写死**：`app/docker/runtime.conf` 是「用哪个 Android 版本 / 哪个 redroid 镜像」的唯一配置点（`ANDROID_VER` 支持 9~16，镜像名按 redroid 官方命名自动拼出）。所有脚本经 `scripts/rtconf.sh` 取值，`tune_compose.sh` 负责把配置写进 compose 的 `image:` 行；换版本只改这一个文件（`bash scripts/rtconf.sh show` 可查看当前生效值，`ANDROIDEMU_ANDROID_VER=13` 之类的环境变量可临时覆盖）。3.9.9 的 fncast 随应用包提供，不再有第三方画面服务镜像 digest 需要锁定。
-- **版本相关能力要按「能力探测」启停，而不是按版本号打补丁**：例如音频 Codec2 修复先判断平台是否使用 Codec2 框架（`ro.build.version.sdk >= 29` 或探测到 Codec2 库/属性），不适用时明确说明并跳过，而不是误报成"缺少 Opus 编码器库"；`su` 加固按候选路径探测（`/system/xbin/su`、`/system/bin/su`、`/sbin/su`）；houdini 下载地址按实际 Android 版本拼装。版本相关资产（GMS 载体包、houdini 各版本包）按版本分别提供：GMS 目前覆盖 Android 10 / 11 / 12，其余版本缺失时脚本会明确跳过而不是硬套
+- **镜像版本必须单一可信源，禁止在多处写死**：`app/docker/runtime.conf` 是「用哪个 AOSP 版本 / 哪个 redroid 镜像」的唯一配置点（`ANDROID_VER` 支持 11~16，镜像名按 redroid 官方命名自动拼出）。所有脚本经 `scripts/rtconf.sh` 取值，`tune_compose.sh` 负责把配置写进 compose 的 `image:` 行；换版本只改这一个文件（`bash scripts/rtconf.sh show` 可查看当前生效值，`ANDROIDEMU_ANDROID_VER=13` 之类的环境变量可临时覆盖）。3.9.9 的 fncast 随应用包提供，不再有第三方画面服务镜像 digest 需要锁定。
+- **版本相关能力要按「能力探测」启停，而不是按版本号打补丁**：例如音频 Codec2 修复先判断平台是否使用 Codec2 框架（`ro.build.version.sdk >= 29` 或探测到 Codec2 库/属性），不适用时明确说明并跳过，而不是误报成"缺少 Opus 编码器库"；`su` 加固按候选路径探测（`/system/xbin/su`、`/system/bin/su`、`/sbin/su`）；houdini 下载地址按实际 AOSP 版本拼装。版本相关资产（GMS 载体包、houdini 各版本包）按版本分别提供：GMS 目前覆盖 AOSP 11 / 12，其余版本缺失时脚本会明确跳过而不是硬套
 
 ---
 
@@ -1570,11 +1644,17 @@ OpenGL ES 渲染：主流 ARM SoC（Mali/Adreno/VideoCore）与 x86 AMD/Intel �
 
 1. **音频**：OPUS 音频编码器（Codec2）自 v3.8.9 起已修复，默认开启；3.9.2 修复了容器重启后音频修复守护锁竞争失效的问题（重启后自动自愈）。注意：音量大小与宿主系统实际音量匹配（容器内设100但宿主系统只设50，则按50输出）
 7. **视频编码/解码**：**硬件编码与硬件解码默认开启**，按 `vainfo` 实际能力生效；驱动不支持、尺寸超限或宿主 DRI 节点不可访问时分别自动回退软编/软解。尺寸上限按驱动分档，不按厂商一刀切。硬编可在安装向导关闭，硬解用 `hwenc_ctl.sh decode off` 关闭。
-2. **外网访问**：飞牛反向代理只透传 TCP，WebRTC 媒体流（UDP）无法直接通过，需要自备 STUN/TURN，不再提供 WebSocket 降级
+2. **外网访问**：飞牛反向代理只透传 TCP，WebRTC 媒体流（UDP）无法直接通过，需要 TURN 中继（4.0.0 内置可配置 TURN，默认对外端口 3478、中继段 50000-50029；也可自备）；4.0.0 另提供 WebSocket 投屏模式，可在 WebRTC 不可用时切换
 3. **飞牛 APP**：部分版本 WebView 对 WebRTC 支持有限，建议用手机浏览器
 4. **ARM 应用兼容性**：含反模拟器检测或复杂 JIT 的 ARM64 应用可能闪退（属翻译层能力边界）
-5. **redroid 特权模式**：安卓主容器需要 privileged（redroid 上游官方要求，非特权方案实测无法开机），但仅作用于容器内部，应用本体不申请宿主 root
+5. **redroid 特权模式**：AOSP 主容器需要 privileged（redroid 上游官方要求，非特权方案实测无法开机），但仅作用于容器内部，应用本体不申请宿主 root
 6. **投屏授权**：3.9.9 为 fncast，无第三方授权、无设备数量限制、无激活码
+8. **局域网直连在 OVS 宿主上会被跳过**：宿主开启 OVS（虚拟机网络）时，向导里选了「开启局域网直连」也会被自动跳过，容器保持 NAT，只保留外网／端口映射通道；目前只在安装日志留一行记录，面板不会提示。详见「局域网直连与 OVS 说明」
+9. **AOSP 11 可能无画面**：11 镜像的 `media_codecs.xml` 只有 `OMX.redroid.h264.encoder`，没有 H.264 软编库；硬编实例创建失败时没有任何可用编码器，投屏会一直无首帧。4.0.0 会明确判定「无可用编码器」并写入 `var/encoder.status`，但不会凭空造出编码器——建议改用 AOSP 12／13／14／15，或在硬编可用的机器上使用
+10. **AOSP 12 及以上编码器为动态探测**：4.0.0 起按容器内实际 `media_codecs.xml` 选编码器（redroid → google → c2 顺序），不再写死 `OMX.google.h264.encoder`；探测失败会顺延候选，全部失败才判失败
+11. **ARM（aarch64）只有硬件编码、没有硬件解码**：包内提供 arm64 硬件编码产物（`daemon-arm64`），ARM 设备可使用硬件编码；但没有 arm64 硬解产物（硬解组件依赖 x86 专有指令），ARM 机器的视频解码全程走软解，帧率偏低属预期
+12. **AOSP 16 依赖宿主内核 ashmem**：内核不提供 ashmem 时容器无法启动（zygote 崩溃），与镜像、GMS 无关
+13. **文件中心权限**：4.0.0 起文件类操作以带 `sdcard_rw`（1028）／`inet`（3003）组的 shell 身份执行，失败时回退 root；终端 `/api/exec` 仍保持 2000:2000 不变
 
 ---
 
@@ -1611,11 +1691,11 @@ OpenGL ES 渲染：主流 ARM SoC（Mali/Adreno/VideoCore）与 x86 AMD/Intel �
 
 ### 第三方组件与许可
 
-1. **redroid 与 Android 容器**：redroid 主体采用 Apache License 2.0；redroid-modules 和 Linux 内核相关代码适用 GPL-2.0 或其对应上游许可证；AOSP 各模块分别适用 Apache-2.0、BSD、GPL、LGPL 等许可证。完整义务以实际使用版本随附的 LICENSE、NOTICE 和源码声明为准。
+1. **redroid 与 redroid 容器**：redroid 主体采用 Apache License 2.0；redroid-modules 和 Linux 内核相关代码适用 GPL-2.0 或其对应上游许可证；AOSP 各模块分别适用 Apache-2.0、BSD、GPL、LGPL 等许可证。完整义务以实际使用版本随附的 LICENSE、NOTICE 和源码声明为准。
 2. **scrcpy**：采用 Apache License 2.0。再分发时保留版权声明、许可证文本、NOTICE（如有）并标明修改。
 3. **Pion WebRTC、Go 与 Go 模块**：分别采用 MIT、BSD、Apache-2.0 等宽松许可证。二进制闭源分发不免除保留版权、许可证和免责声明的义务；具体版本见安装包内的 THIRD_PARTY_NOTICES.md 与 licenses/INDEX.txt。
 4. **redroid-hwenc、AOSP Codec2 系统库与 FFmpeg 接口**：redroid-hwenc 上游采用 Apache-2.0；随附的 AOSP 库及运行时调用的 FFmpeg 分别适用其自身许可证。若实际 FFmpeg 构建启用了 GPL 组件，则必须按照该 GPL 版本履行对应源码和再分发义务，不能仅按 LGPL 或本项目 Apache-2.0 处理。
-5. **ARM 翻译组件**：Google libndk_translation 与 Intel Houdini 为专有组件，用于提高 x86 Android 容器运行 ARM 应用的兼容性。它们不属于本项目开源部分，权利与使用限制归 Google、Intel 等对应权利人；本项目仅作兼容性集成与事实说明，不声称获得其商标、再许可或商业分发授权。用户使用、提取或再分发时应自行遵守权利人的条款。
+5. **ARM 翻译组件**：Google libndk_translation 与 Intel Houdini 为专有组件，用于提高 x86 redroid 容器运行 ARM 应用的兼容性。它们不属于本项目开源部分，权利与使用限制归 Google、Intel 等对应权利人；本项目仅作兼容性集成与事实说明，不声称获得其商标、再许可或商业分发授权。用户使用、提取或再分发时应自行遵守权利人的条款。
 6. **GMS（Google Mobile Services）**：安装向导默认选择“不安装”。只有用户主动选择安装并确认提示后，程序才会从独立载体提取并安装；FPK 本身不包含 GMS 二进制。GMS 属 Google 专有软件，不受本项目 Apache License 2.0 授权，使用者应遵守 Google 服务条款、隐私政策及所在地法律。公开可获取或由开源项目整理，不等于专有二进制获得了自由再分发授权。
 
 ### 开源义务说明
@@ -1651,12 +1731,14 @@ OpenGL ES 渲染：主流 ARM SoC（Mali/Adreno/VideoCore）与 x86 AMD/Intel �
 
 1. redroid 容器项目链接：https://github.com/remote-android/redroid-doc
 2. scrcpy 项目链接：https://github.com/Genymobile/scrcpy
-3. 安卓模拟器（国内版）项目与源码：https://github.com/lin1740/fnos-android-emulator
-4. 安卓模拟器（国内版）官方网站：https://www.lin1740.de5.net/
+3. 云匣项目与源码：https://github.com/lin1740/fnos-android-emulator
+4. 云匣官方网站：https://www.lin1740.de5.net/
 
 ### 致谢
 
-- [redroid 项目] — Android in Docker
+我们非常尊重每一位开源项目的作者：本项目按各组件的开源协议使用它们，并在应用内「关于与反馈 → 开放源代码许可」、随包许可文件与项目页面等各个渠道展示作者署名与许可信息。如任何权利人对署名方式、许可标注或使用方式有异议，请通过本 README 末尾的联系渠道告知，我们会第一时间核实并调整或停止相关使用。
+
+- [redroid 项目] — AOSP in Docker
 - [scrcpy] — 视频采集与低延迟控制通道
 - [Pion WebRTC] — WebRTC 传输
 - fncast — 本项目投屏服务
