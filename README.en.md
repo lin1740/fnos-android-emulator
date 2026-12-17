@@ -1,14 +1,14 @@
-# androidemu — Android Emulator / Cloud Phone
+# androidemu — YunXia (redroid container casting)
 
 [中文](README.md) | **English**
 
-![version](https://img.shields.io/badge/version-v3.9.9-blue) ![arch](https://img.shields.io/badge/arch-x86__64%20%7C%20arm64-orange) ![image](https://img.shields.io/badge/image-~2GB-green) ![stars](https://img.shields.io/github/stars/lin1740/fnos-android-emulator) ![last-commit](https://img.shields.io/github/last-commit/lin1740/fnos-android-emulator) ![license](https://img.shields.io/github/license/lin1740/fnos-android-emulator)
+![version](https://img.shields.io/badge/version-v4.0.0-blue) ![arch](https://img.shields.io/badge/arch-x86__64%20%7C%20arm64-orange) ![image](https://img.shields.io/badge/image-~2GB-green) ![stars](https://img.shields.io/github/stars/lin1740/fnos-android-emulator) ![last-commit](https://img.shields.io/github/last-commit/lin1740/fnos-android-emulator) ![license](https://img.shields.io/github/license/lin1740/fnos-android-emulator)
 
 📚 **User Manual & FAQ**: See sections below
 
-Run an Android 12 virtual machine on fnOS with one click, remote control via browser, supporting WebRTC screen casting, ADB connection, APK installation, file management, and more.
+Run an AOSP 11-16 virtual machine on fnOS with one click (AOSP 12 by default, your choice is preserved on upgrade), remote control via browser, supporting WebRTC (H.264/H.265) and WebSocket casting, ADB connection, APK installation, file management, and more.
 
-Based on an Android container (redroid) + host-side fncast casting service, adapted for the fnOS unified gateway; no third-party casting image or licensed component is required.
+Based on an redroid container (redroid) + host-side fncast casting service, adapted for the fnOS unified gateway; no third-party casting image or licensed component is required.
 <img width="1288" height="891" alt="firefox exe_20261128_173237" src="https://github.com/user-attachments/assets/83d88119-f6e9-44d8-8b60-7a299f4fe1ae" />
 
 ---
@@ -28,15 +28,54 @@ Based on an Android container (redroid) + host-side fncast casting service, adap
 
 ---
 
+## What's new in 4.0.0
+
+> 4.0.0 is the largest update since 3.9.9; the App Center changelog has been compressed to **28 items** with key details kept and core upgrades highlighted.
+
+1. **[Core]** AOSP 11-16 image selection, automatically matched to the amd64/arm64 redroid image; AOSP 12 by default and the chosen version is kept on upgrade.
+2. **[Core]** WebRTC and WebSocket dual casting modes, continuously tuned for faster connections, responsive swipes and smoother video, with H.264/H.265 fallback and real frame-rate readout.
+3. **[Core]** Rebuilt audio path: container AAC is transcoded to Opus on the host, so both WebRTC and WebSocket have sound; fixes silent audio, startup noise, leftover capture processes and AOSP 16 silence.
+4. **[Core]** First boot is already Simplified Chinese, Asia/Shanghai and 24-hour time; Bluetooth is turned off and disabled automatically to save resources while connecting and casting.
+5. **[Core]** New UI: Devices and Apps are merged into "Devices & Features", Settings and About & Feedback are regrouped, the sidebar collapses, and the layout adapts to desktop and mobile.
+6. Video and audio codecs are probed from the container capabilities: video lists H.264/H.265/AV1 and audio lists Opus/AAC/FLAC/RAW, with clear reasons for unsupported options.
+7. Encoding follows the actual device and driver capabilities: hardware encoding first with software fallback, amd64/arm64 hardware encoding supported, automatic fallback when unavailable and automatic disabling on crash loops.
+8. Frame-rate settings redesigned: the target is tied to the virtual display refresh rate, with one-click container rebuild to apply; device details distinguish configured, measured and browser decode modes.
+9. Casting stability fixes: WebRTC stutter, corrupt frames, first-frame waits and delay buildup; WebSocket 30-second disconnects, queue lockups, Blob compatibility, frozen frames and unresponsive swipes.
+10. Connection experience: LAN direct preferred, automatic fallback and retry, cached keyframe for faster first frame; streams, restarts, background tabs and static screens recover or report state correctly.
+11. Single-app casting becomes multi-tab (up to 8 tabs) with Back/Home/Menu/Volume and gamepad keys, releasing resources on close; adds multi-device view, saved layouts and group control.
+12. Enhanced input: true multi-touch, mouse click/drag/scroll/wheel, configurable browser gamepad mapping, UTF-8 two-way clipboard, browser-side recording and independent camera casting.
+13. Open capabilities: API keys, Agent keys, scoped permissions and notes for device, app, screen and container control; adds a CLI tool and time-limited share links.
+14. Logging and diagnostics: automatic discovery of install, boot, GPU, ADB, capture, gateway, GMS and container logs with severity counters; one-click redacted export with SHA-256 checksums.
+15. File and app management: fixes /sdcard 403 on AOSP 11+; drag-and-drop file/APK upload, progress, batch start/stop and install; full shell syntax in the terminal.
+16. Image and GMS download improvements: multi-mirror speed test, fallback, timeout protection and local reuse; GMS matches the AOSP version and architecture, AOSP 11 installs work and carrier images are cleaned up.
+17. AOSP 11-16 compatibility: AOSP 14 boot classpath, AOSP 15/16 translation layer, AOSP 16 shared-memory compatibility layer; fixes black screens, corrupt frames, silence, boot hangs and repeated launcher restarts.
+18. Stability: automatic capture recovery, automatic authorization and picture recovery after container restart; automatic System UI restart when unresponsive, system error dialogs closed and timed-out services logged.
+19. Resource tuning: lower container memory cap with host reserve, adjusted lmkd and logd parameters to reduce stalls and abnormal memory use.
+20. Brand and UI consistency: renamed to "Yunxia", app ID yunxia and container yunxia-redroid; UI and docs mainly use AOSP/redroid naming while deliberately keeping "原安卓模拟器（国内版）" (the original Android emulator, China edition) in the first-run notice, app description and "About Yunxia"; plus the new app icon.
+21. Installer wizard adds the Console Account step: username and password required, no default admin/admin weak credential; 8-64 characters with letters and digits, common weak passwords rejected.
+22. Entry and install fixes: fixed short desktop entry /app/yunxia, Not Found, missing container after install, permission/config errors, stale cache after reinstall and uninstall leftovers.
+23. Security and compliance: removed unused components and test leftovers, removed hard-coded fallback credentials, stripped dev-machine details from source, least-privilege runtime and improved open-source credits and feedback links.
+24. Compatibility fixes: 32-bit ARM translation layer fetched on demand; multi-session single-app black screen, unresponsive controls, dropped gestures and H.265 fallback fixes.
+25. UI and API fixes: non-JSON app list response, missing Settings save button, wrong frame-rate and decode-mode reporting, single-app capability read failure and false diagnostic alarms.
+26. Casting control fixes: touch coordinate offset, blocked or queued control channel, unresponsive swipes, resolution-change desync and trailing frame after animations.
+27. Audio and media fixes: capture-process contention after repeated restarts, AOSP 11 AAC-only silence, AOSP 16 audio crash affecting video, and volume/mute timing.
+28. Other fixes: long-running hardware-encoder memory growth and multi-stream freezes, legacy component conflicts, repeated log spam and inaccurate WebSocket/WebRTC counters.
+
+> 2026-12-17 final polish: the first-run notice, app description and "About Yunxia" keep the deliberately retained "原安卓模拟器（国内版）" wording; the WebRTC receiver jitter buffer stays at 30ms; the login page is simplified to the account field, password field and login button with no local-account hint.
+
+---
+
 ## Table of Contents
 
 - [Features](#features)
+- [What's new in 4.0.0](#whats-new-in-400)
 - [Installation Requirements](#installation-requirements)
 - [Port Reference](#port-reference)
 - [Installation Methods](#installation-methods)
 - [GMS Service](#gms-service)
 - [Access Methods](#access-methods)
-- [Default Account](#default-account)
+- [LAN Direct Access & OVS](#lan-direct-access--ovs)
+- [Login Account](#login-account)
 - [Quick Start (Panel Guide)](#quick-start-panel-guide)
 - [ADB Connection](#adb-connection)
 - [APK Installation](#apk-installation)
@@ -59,14 +98,14 @@ Based on an Android container (redroid) + host-side fncast casting service, adap
 ## Features
 
 **System & performance**
-- Android 12 (x86_64) with Google libndk_translation built in; x86/ARM dual-platform auto adaptation
-- Native portrait 576×1280, capped at 45fps; resolution is no longer lowered to chase frame rate; GPU passthrough is capability-based (Intel/AMD/ARM with complete drivers; software fallback otherwise)
+- AOSP 11-16 selectable in the install wizard (AOSP 12 by default, preserved on upgrade); the redroid image is matched to the NAS architecture (amd64/arm64); Google libndk_translation built in
+- Native portrait 576×1280; frame rate follows the container virtual display refresh rate and actual device/driver capability rather than a hard-coded cap, and resolution is no longer lowered to chase frame rate; GPU passthrough is capability-based (Intel/AMD/ARM with complete drivers; software fallback otherwise)
 - Startup optimization: readiness check <=30s, dex precompile, dynamic CPU governor
 - VAAPI HW codec auto-detection (enabled only when supported, software fallback otherwise; old AMD Kaveri VCE is an exception, see Known Limitations)
 - Memory/background optimization (no global background ban, mainstream apps run normally)
 
 **Access & control**
-- Browser-based remote control (no client): WebRTC (H.264/Opus); video prefers the low-latency scrcpy channel with screenrecord fallback
+- Browser-based remote control (no client): WebRTC and WebSocket dual protocols (H.264/H.265 with automatic fallback); video prefers the low-latency scrcpy channel with screenrecord fallback
 - fnOS unified gateway integration: one-click from App Center, login state injected
 - ADB debugging (5556), file manager, terminal, serial console (off by default)
 - fncast casting service: no third-party casting agent; supports multi-device management
@@ -90,7 +129,7 @@ Based on an Android container (redroid) + host-side fncast casting service, adap
 - Pure 32-bit ARM apps (armeabi-v7a): supported since v3.9.4 with the built-in 32-bit translation bridge and program entry — apps that ship 32-bit-only packages now install and run (previously they crashed on launch)
 - Dual translation-layer management: libndk_translation by default, houdini selectable per app list
 - Simplified Chinese + China timezone by default; domestic connectivity checking (no false "no network")
-- Optional LAN direct access (container gets a LAN IP so fnOS App can auto-discover the NAS; WAN access unaffected)
+- Optional LAN direct access (container gets a LAN IP so fnOS App can auto-discover the NAS; WAN access unaffected). **It is automatically skipped when the host uses OVS (virtual-machine networking), leaving only the WAN path** - see "LAN Direct Access & OVS"
 
 ## Port Reference
 
@@ -110,7 +149,7 @@ This application uses the following ports. Only 18445 is automatically reverse-p
 > - Connectivity order is LAN/public P2P first, then TURN relay. Changing port 3478 in the installer changes the built-in STUN/TURN **external port**; it does not disable P2P.
 > - The STUN/TURN fields in Settings are client-facing server addresses. If the local port is changed to 3479, use `stun:host:3479` and `turn:host:3479?transport=udp`, then forward both `3479/TCP` and `3479/UDP`.
 > - Public STUN services such as Cloudflare on 3478 and Google on 19302 are independent of the local custom port; multiple addresses may be configured as fallbacks.
-> - ADB 5556 is forwarded by the host to the Android container's port 5555 — not a Docker mapping; it listens on `127.0.0.1` by default.
+> - ADB 5556 is forwarded by the host to the redroid container's port 5555 — not a Docker mapping; it listens on `127.0.0.1` by default.
 > - 18445 and 18446 work automatically on the LAN with no extra configuration; HTTPS uses a self-signed certificate, confirm it once in the browser.
 > - Upgrades do not change configured HTTP/TURN/ADB ports; to change them manually, use `bash /vol1/@appcenter/androidemu/scripts/set_ports.sh`.
 > - For external access, map 18445 or 18446 for the console. Direct media also needs UDP 51000-51100 and STUN. When using the built-in TURN, also forward its configured TCP/UDP port and relay UDP range; an external TURN may be used instead.
@@ -128,7 +167,7 @@ This application uses the following ports. Only 18445 is automatically reverse-p
 | Storage | 4 GB free | 8 GB+ (including ~2GB image) |
 | Network | LAN | — |
 
-> **Dependency app (required on both architectures)**: this app declares a dependency on the App Center app "binder_linux" (`binder_linux_driver`), which provides the kernel binder support that containerized Android requires. Install and enable it first; if it is missing or disabled, the App Center blocks installing/enabling this app and tells you why. On x86 and on kernels without built-in binder, that dependency app loads the kernel module and mounts binderfs (fnOS 6.18.18 and later already build binder in; the dependency app then only pulls it up and verifies).
+> **Dependency app (required on both architectures)**: this app declares a dependency on the App Center app "binder_linux" (`binder_linux_driver`), which provides the kernel binder support that containerized AOSP requires. Install and enable it first; if it is missing or disabled, the App Center blocks installing/enabling this app and tells you why. On x86 and on kernels without built-in binder, that dependency app loads the kernel module and mounts binderfs (fnOS 6.18.18 and later already build binder in; the dependency app then only pulls it up and verifies).
 > **X86 devices**: GPU passthrough is capability-based (renderD node + matching Mesa/DRI driver, and not a virtual GPU); enabled only when all are present, otherwise software rendering.
 > **ARM devices**: Mali/Adreno devices with working panfrost/lima/freedreno drivers also use GPU passthrough; software rendering only when drivers are missing. Most ARM kernels already have binder/binderfs built in, but the "binder_linux" dependency app still has to be installed and enabled.
 >
@@ -136,10 +175,10 @@ This application uses the following ports. Only 18445 is automatically reverse-p
 
 ### Resource Allocation (computed from host hardware at install time)
 
-CPU and memory limits for the Android container and the streaming container are not fixed values — they are recalculated on install, upgrade and every start:
+CPU and memory limits for the redroid container and the streaming container are not fixed values — they are recalculated on install, upgrade and every start:
 
 **CPU (redroid)**
-- 2 cores or fewer: `cpus = core count` (no extra cap, give Android everything available)
+- 2 cores or fewer: `cpus = core count` (no extra cap, give AOSP everything available)
 - 3 cores or more: `cpus = core count − 1` (reserve one core for fnOS and the streaming service)
 - Streaming container: `cpus = cores ÷ 2` (minimum 1)
 
@@ -154,18 +193,18 @@ CPU and memory limits for the Android container and the streaming container are 
 
 Typical results:
 
-| Host | Android container | Streaming | Notes |
+| Host | redroid container | Streaming | Notes |
 |---|---|---|---|
 | 2C / 4GB | 2C / 2048MB | 1C / 768MB | boots, but heavy apps lag |
 | 4C / 8GB | 3C / 4750MB | 2C / 768MB | fine for daily use |
 | 8C / 16GB | 7C / 10316MB | 4C / 768MB | comfortable |
-| 16C / 32GB | 15C / 12288MB (capped) | 8C / 768MB | Android can't use more |
+| 16C / 32GB | 15C / 12288MB (capped) | 8C / 768MB | AOSP can't use more |
 
 **What happens below the minimum (measured, not guessed)**
 - **Fewer than 2 cores / virtualization disabled**: Docker refuses to create the container. Typical error: `range of CPUs is from 0.01 to 2.00, as there are only 2 CPUs available` — meaning the resource tuner did not apply and compose still has the template fallback `cpus: "3.0"`. Fix: edit `/vol1/@appcenter/androidemu/docker/docker-compose.yaml`, change `cpus: "3.0"` to `"2.0"` (or delete the line), then retry from App Center.
-- **2GB RAM**: Android is clamped to the 2048MB floor and the host has no headroom. Symptoms: boot takes over 5 minutes, apps freeze on switching, installed apps get killed by lmkd repeatedly, container gets OOM-killed and restarted (watch `RestartCount` in `docker inspect`).
+- **2GB RAM**: AOSP is clamped to the 2048MB floor and the host has no headroom. Symptoms: boot takes over 5 minutes, apps freeze on switching, installed apps get killed by lmkd repeatedly, container gets OOM-killed and restarted (watch `RestartCount` in `docker inspect`).
 - **4GB RAM**: boots and works, but with other fnOS services or GMS installed, long sessions may see app crashes.
-- **Less than 4GB free disk**: image ~2GB plus Android data 1.5~2GB; insufficient space causes pull failures or `no space left on device`.
+- **Less than 4GB free disk**: image ~2GB plus redroid data 1.5~2GB; insufficient space causes pull failures or `no space left on device`.
 - **ARM devices**: GPU passthrough when a usable DRI driver exists, otherwise software rendering; no longer fixed at 30fps/960 long edge — resolution and bitrate stay native, and low-end ARM boxes can only run light apps.
 
 ---
@@ -175,7 +214,7 @@ Typical results:
 ### Method 1: fnOS App Center (Recommended)
 
 1. Open fnOS App Center
-2. Search for "Android Emulator" or "androidemu"
+2. Search for "YunXia" or "androidemu"
 3. Click install, follow the wizard:
    - **Google Services (GMS)**: Choose whether to install Google Services Framework and Play Store (default: not installed, lightweight and stable)
    - **Resolution**: Optional, auto-adapts to multiple devices
@@ -187,13 +226,13 @@ Typical results:
 
 ### Method 2: Manual fpk Installation
 
-1. Download latest `androidemu_all_x.x.x.fpk`
+1. Download the latest `yunxia_all_4.0.0.fpk` from [GitHub Releases](https://github.com/lin1740/fnos-android-emulator/releases/latest)
 2. Select "Manual Install" in fnOS App Center, upload fpk file
 3. Wait for installation and image pull to complete
 
 ### Image Acceleration (multi-source fallback)
 
-Both the Android container image and the streaming image are **no longer tied to a single image name**. On install/upgrade the script first benchmarks the mirrors below, pulls from the fastest one, and falls back to the next on failure:
+Both the redroid container image and the streaming image are **no longer tied to a single image name**. On install/upgrade the script first benchmarks the mirrors below, pulls from the fastest one, and falls back to the next on failure:
 
 | Order | Mirror | Notes |
 |---|---|---|
@@ -207,7 +246,7 @@ Both the Android container image and the streaming image are **no longer tied to
 
 **The same image exists locally under several names (tag aliases)** — intentional, and they share one image ID, so no extra disk usage:
 
-| Purpose | Android container image |
+| Purpose | redroid container image |
 |---|---|
 | Mirror-normalized name | `docker.fnnas.com/redroid/redroid:12.0.0-latest` |
 | Upstream name | `redroid/redroid:12.0.0-latest` |
@@ -219,7 +258,7 @@ Both the Android container image and the streaming image are **no longer tied to
 - To pin mirrors: export `ANDROIDEMU_MIRRORS="docker.fnnas.com docker.1ms.run"` (space separated, tried in order) before installing.
 - If every mirror fails, configure a working accelerator in fnOS **Docker → Image Registry → Settings → Mirror Settings** and retry.
 
-> **Download Speed Note**: First-time installation pulls ~2GB Android container image. During peak evening hours (typically 20:00-24:00), international bandwidth is congested and slower download speeds are normal — please be patient or retry during daytime. It is recommended to configure an appropriate mirror accelerator in fnOS **Docker → Image Registry → Settings → Mirror Settings**.
+> **Download Speed Note**: First-time installation pulls ~2GB redroid container image. During peak evening hours (typically 20:00-24:00), international bandwidth is congested and slower download speeds are normal — please be patient or retry during daytime. It is recommended to configure an appropriate mirror accelerator in fnOS **Docker → Image Registry → Settings → Mirror Settings**.
 
 ---
 
@@ -229,20 +268,22 @@ Both the Android container image and the streaming image are **no longer tied to
 
 GMS (Google Mobile Services) is a set of proprietary service components provided by Google, including Google Play Services, Google Play Store, Google Services Framework, Google Account Manager, etc. After installing GMS, you can use the Play Store to download apps, receive Google push notifications, and use apps that rely on Google services.
 
-GMS in this app is **optional**: the installation wizard defaults to "Do not install", keeping a pure Android system that is lightweight and stable. Users must actively select "Install" and confirm the legal notice before installation is triggered. The app installation package itself **does not contain any GMS binary files**; GMS files are extracted from a separate file carrier image at installation time.
+GMS in this app is **optional**: the installation wizard defaults to "Do not install", keeping a pure AOSP system that is lightweight and stable. Users must actively select "Install" and confirm the legal notice before installation is triggered. The app installation package itself **does not contain any GMS binary files**; GMS files are extracted from a separate file carrier image at installation time.
 
 ### Architecture Support
 
 GMS service supports both x86_64 and arm64 architectures. The installation script automatically detects the system architecture (`uname -m`) and pulls the corresponding version:
 
-| Architecture | GMS Image | Source |
-|--------------|-----------|--------|
-| x86_64 | `ghcr.io/lin1740/androidemu-gms:x86_64-1.0.0` | Extracted from third-party redroid derivative image (whojk/redroid:12.0.0_mindthegapps) |
-| arm64 | `ghcr.io/lin1740/androidemu-gms:arm64-1.0.0` | Extracted from official MindTheGapps 12.1.0-arm64 package |
+| Item | Details |
+|------|---------|
+| Registry | `ghcr.io/lin1740/androidemu-gms` (GHCR, publicly pullable) |
+| Tag scheme | `<AOSP version>-<arch>`, e.g. `10-x86_64`, `11-x86_64`, `12-x86_64`, `15-arm64`; AOSP 12 also accepts the legacy tags `x86_64` / `arm64` |
+| Version lock | The script verifies that the carrier version matches the container's AOSP version and refuses cross-version installs with an explicit reason |
+| Carrier format | Always a ready-to-copy file tree (`system/{app,priv-app,framework,etc}` or `system/{product,system_ext}`); the Open GApps installer format is no longer used as of 4.0.0 |
 
-- x86_64 version: MindTheGapps officially does not provide x86_64 prebuilt packages, so system files are extracted from a third-party redroid image with GMS integrated
-- arm64 version: Uses the official MindTheGapps arm64 release package
-- Both images are pushed to GitHub Container Registry (GHCR) and are publicly pullable
+- As of 4.0.0 the GMS carrier is strictly matched to the selected AOSP version and NAS architecture; AOSP 12 components are no longer installed for every version
+- The AOSP 11 carrier was rebuilt as a ready-to-copy tree on 2026-12-05 (digest `sha256:27bcc8be...`, about 231MB); GMS now installs normally on AOSP 11
+- AOSP 16 containers depend on host kernel ashmem; if the kernel lacks it the container cannot boot (unrelated to GMS)
 
 ### Installation
 
@@ -252,20 +293,22 @@ In the "Google Services (GMS)" step of the installation wizard, select "Install 
 
 **Step 2: Auto-detect Architecture and Pull Image**
 
-After the container first starts, the installation script automatically detects the system architecture and pulls the corresponding GMS file carrier image (~560-700MB) from GHCR. Pulling supports multi-source fallback:
-1. Nanjing University mirror `ghcr.nju.edu.cn`
-2. DaoCloud mirror `docker.m.daocloud.io`
-3. GHCR official `ghcr.io`
+After the container first starts, the installation script automatically detects the system architecture and pulls the corresponding GMS file carrier image (~230-700MB) from GHCR. Pulling supports multi-source fallback, fastest mirror first and the official registry last:
+1. `ghcr.milu.moe`
+2. `ghcr.1ms.run`
+3. `ghcr.chenby.cn`
+4. `ghcr.1panel.top` / `ghcr.amingg.com` (rate-limited backups)
+5. GHCR official `ghcr.io`
 
-> **Download Speed Note**: The GMS image is ~560-700MB. Slower download speeds during peak evening hours are normal — please be patient or retry during daytime. If pulling fails, the script automatically tries the next mirror source.
+> **Download Speed Note**: Slower download speeds during peak evening hours are normal. If pulling fails or times out, the script automatically tries the next mirror. The carrier image is kept after a successful install, so switching AOSP versions reuses it instead of downloading again.
 
 **Step 3: Extract Files and Install to System Partition**
 
-After the image is pulled, the script creates a temporary container via `docker create`, extracts GMS files using a `docker export | tar -x` pipeline, and copies them to `/system/priv-app/`, `/system/app/`, `/system/framework/`, `/system/etc/` and other directories according to the Android 12 partition structure, with correct permissions (chmod 644/755).
+After the image is pulled, the script creates a temporary container via `docker create`, exports it to a temporary file with `docker export` (900s timeout, no longer the early-exiting pipe), then unpacks it by trying the `gms/`, `system/` and whole-archive top-level layouts, so `product` / `system_ext` layouts work too. Files are copied to `/system/priv-app/`, `/system/app/`, `/system/framework/`, `/system/etc/` and other directories with correct permissions (chmod 644/755). Verification now counts `.apk` files (fewer than 1 means failure) and prints the real reason plus the APK list instead of always reporting "image pull failed".
 
 **Step 4: Wait for System Ready and Restart Container**
 
-The script waits for `sys.boot_completed=1` and core services (surfaceflinger/mediaserver/adbd) to be ready, then restarts the Android container for GMS to take effect.
+The script waits for `sys.boot_completed=1` and core services (surfaceflinger/mediaserver/adbd) to be ready, then restarts the redroid container for GMS to take effect.
 
 **Step 5: Automatic Cleanup**
 
@@ -279,7 +322,7 @@ After installation, you can verify whether GMS was installed successfully via:
 
 **Method 1: Check App List**
 
-Open the fncast panel; the "Play Store" (Google Play Store) icon should appear in the Android app list.
+Open the fncast panel; the "Play Store" (Google Play Store) icon should appear in the AOSP app list.
 
 **Method 2: Command Line Check**
 
@@ -312,7 +355,7 @@ A: The script automatically tries multiple mirror sources (Nanjing University �
 
 **Q: After installing GMS, scrcpy keeps connecting/disconnecting, then stabilizes after a while — is this normal?**
 
-A: This is normal. After GMS installation completes, the Android container restarts. After restart, GMS core components (GmsCore, GoogleServicesFramework, Play Store, etc.) need to perform first-boot dex optimization, service registration, permission initialization, and network handshake. This process typically lasts 1-3 minutes. During this time, scrcpy may show "Connecting" or repeatedly disconnect/reconnect. Please be patient and do not frequently refresh or restart the container.
+A: This is normal. After GMS installation completes, the redroid container restarts. After restart, GMS core components (GmsCore, GoogleServicesFramework, Play Store, etc.) need to perform first-boot dex optimization, service registration, permission initialization, and network handshake. This process typically lasts 1-3 minutes. During this time, scrcpy may show "Connecting" or repeatedly disconnect/reconnect. Please be patient and do not frequently refresh or restart the container.
 
 **Q: Black screen or boot failure after installing GMS?**
 
@@ -340,18 +383,18 @@ After deletion, if you need to reinstall GMS in the future (e.g., after uninstal
 **Q: What's the difference between this GMS and the old GMS edition image?**
 
 A:
-- **Old GMS edition (before 3.8.7)**: Directly used the third-party whojk/redroid image as the Android container; GPU host mode was incompatible with some hardware causing black screen
-- **New GMS (3.8.7+)**: Always uses the official redroid standard image as the Android container; GPU mode works normally. During installation, architecture is auto-detected and files are extracted from a separate GMS file carrier image into the system partition — no black screen issues. The app package itself does not contain GMS binary files
+- **Old GMS edition (before 3.8.7)**: Directly used the third-party whojk/redroid image as the redroid container; GPU host mode was incompatible with some hardware causing black screen
+- **New GMS (3.8.7+)**: Always uses the official redroid standard image as the redroid container; GPU mode works normally. During installation, architecture is auto-detected and files are extracted from a separate GMS file carrier image into the system partition — no black screen issues. The app package itself does not contain GMS binary files
 
 ### Uninstall & Reinstall
 
-- **Uninstall app**: Click "Uninstall" in fnOS App Center, choose whether to keep data. When keeping data, apps and data inside the Android container are not lost, but GMS service is removed along with the container
+- **Uninstall app**: Click "Uninstall" in fnOS App Center, choose whether to keep data. When keeping data, apps and data inside the redroid container are not lost, but GMS service is removed along with the container
 - **Reinstall**: During reinstallation, select "Install GMS" again in the wizard; the script will re-pull the GMS image and install
 - **Remove GMS only without reinstalling**: Currently not supported. To remove GMS, you need to uninstall the app then reinstall and select "Do not install GMS"
 
 ### Legal Notice
 
-GMS (Google Mobile Services) is proprietary software of Google LLC, protected by copyright law and relevant international treaties. The app installation package itself does not contain any GMS binary files; only after the user actively selects "Install GMS Service" are files extracted at runtime from a separate GMS file carrier image and installed into the Android container.
+GMS (Google Mobile Services) is proprietary software of Google LLC, protected by copyright law and relevant international treaties. The app installation package itself does not contain any GMS binary files; only after the user actively selects "Install GMS Service" are files extracted at runtime from a separate GMS file carrier image and installed into the redroid container.
 
 - Use of GMS is subject to Google's relevant terms of service and privacy policy
 - This project has not obtained official Google authorization or MADA certification; distribution and use of GMS may carry legal risks, and is limited to personal learning and research purposes
@@ -382,7 +425,7 @@ WebRTC casting works normally on the LAN with all features (file management, ter
 
 When accessing via the fnOS official remote domain:
 - ✅ Console, login, file management, and terminal can be used through the HTTPS reverse proxy
-- ⚠️ The fnOS reverse proxy only passes TCP, so WebRTC media (UDP) cannot pass through; external casting requires your own STUN/TURN configured via environment variables
+- ⚠️ The fnOS reverse proxy only passes TCP, so WebRTC media (UDP) cannot pass through; external casting needs a TURN relay (4.0.0 ships a configurable built-in TURN, default external port 3478, relay range 50000-50029; you may also bring your own)
 - ⚠️ Frame rate and latency depend on upstream bandwidth and relay quality
 
 ### fnOS APP
@@ -396,13 +439,13 @@ When accessing via the fnOS mobile APP built-in browser:
 If you have a public IP or use intranet penetration (frp, ZeroTier, Tailscale, etc.):
 - ✅ Map 18445 (HTTP) or 18446 (HTTPS) externally to reach the console and WebRTC signaling
 - ✅ Set "External access address (WebRTC media stream)" in "Casting Settings" to your public domain or IP
-- ⚠️ 3.9.9 prefers P2P; when direct connection fails, configure the built-in TURN port/range or provide an external TURN
+- ⚠️ P2P is preferred; when direct connection fails, use the built-in configurable TURN (default external port 3478, relay media range 50000-50029) or provide your own TURN, and open those ports on your router/firewall
 
 #### External Network Access Guide (Important)
 
 **Limitations of the fnOS remote domain (xxx.fnos.net):**
 - The fnOS reverse proxy **only passes TCP**; WebRTC UDP media cannot pass through
-- The console works, but casting does not work by default; a TURN relay is required
+- The console works, but casting does not work by default; a TURN relay is required (built-in or your own)
 - File management and terminal features that depend on WebRTC DataChannel are generally unavailable externally
 
 **Recommended external access solution (full functionality):**
@@ -418,20 +461,49 @@ local_port = 18445
 remote_port = 18445
 ```
 
-Then access the console at `http://<your-domain>:18445`. Whether WebRTC media can connect directly depends on NAT on both ends; configure your own TURN when direct connectivity fails.
+Then access the console at `http://<your-domain>:18445`. Whether WebRTC media can connect directly depends on NAT on both ends; when direct connectivity fails, use the built-in TURN (forward 3478 TCP/UDP and 50000-50029 UDP) or your own TURN.
 
 ---
 
-## Default Account
+## LAN Direct Access & OVS
 
-fncast casting service default login account:
+The install wizard's "Network access method" step offers "Enable LAN direct access". When enabled, the app gives the redroid container its own LAN IP via macvlan so LAN devices (including the fnOS App) can discover and reach the container directly; WAN access is unaffected.
 
-| Item | Value |
-|------|-------|
-| Username | `admin` |
-| Password | `admin` |
+**There is one case where it is silently skipped: the host uses OVS (Open vSwitch, used by the fnOS virtual-machine feature).**
 
-> Login state is auto-injected when accessing via the fnOS unified gateway. Manual login is required when directly accessing 18445/18446; change the password after first login.
+- Skip conditions (either one is enough):
+  - `ovs-vsctl list-br` lists at least one bridge;
+  - the default-route interface name ends with `-ovs` or starts with `ovs` (the tested machine used `enp3s0-ovs`).
+- What you see after the skip:
+  - the container stays on the Docker bridge (NAT) network, e.g. `androidemu_default` / `172.19.0.2`;
+  - no macvlan interface appears on the host and no `androidemu_lan` network is created;
+  - the install log contains a single line: `lan_bridge: default route interface is an OVS virtual port (enp3s0-ovs) -> LAN direct access unsupported, skipped (NAT kept, no functional impact)`.
+- Scope of impact: **only "LAN direct access" is affected.** The panel, casting, ADB, File Center, terminal and WAN access all keep working through host port mapping; what you lose is direct LAN access to the container IP and broadcast/mDNS discovery by the fnOS App.
+- Why it is skipped: creating macvlan on an OVS virtual port succeeds but never carries traffic, which leaves the container attached to an unusable network and makes enable/upgrade fail outright, so the script skips explicitly instead of trying.
+- How to check whether you were skipped:
+
+```bash
+grep lan_bridge /var/apps/androidemu/var/install.log
+docker network ls | grep androidemu
+ip -br addr | grep -i ovs
+```
+
+- How to actually get LAN direct access: disable OVS / virtual-machine networking in fnOS (so the default route goes back to the physical NIC) and reinstall or re-enable the app; or simply stay on NAT, which does not affect functionality.
+- Current caveat: the wizard help text already says "automatically skipped when fnOS OVS is enabled", but **the panel and the post-install page do not warn you**; this is a known gap (see "Known Limitations").
+
+---
+## Login Account
+
+The console account for the fncast casting service is set in the **installer wizard step "Console Account"**. Both fields are required — you cannot continue without filling them in. After installation you log in with exactly this account; there is **no default account** and no forced password change afterwards.
+
+| Item | Description |
+|------|-------------|
+| Username | Console account from the wizard: 3–32 characters, letters, digits, underscore, dot or hyphen only |
+| Password | Console password from the wizard: 8–64 characters, must contain both letters and digits; weak passwords such as admin or 12345678 and sequences such as 1234 or abcd are rejected |
+
+> Login state is auto-injected when accessing via the fnOS unified gateway. When accessing 18445/18446 directly, log in with this account; to change it later, open "Settings → Account & Security".
+>
+> Upgrading or reinstalling while keeping data preserves the existing console account and does not overwrite it with the account entered in the installer wizard. The login page shows only the account field, password field and login button. If the old password is forgotten, run `cmd/reset_admin` on the NAS to reset it.
 
 ---
 ## Quick Start (Panel Guide)
@@ -439,8 +511,7 @@ fncast casting service default login account:
 ### 1. Login
 
 - Open from fnOS App Center — the login state is injected automatically
-- Direct access at `http://<NAS_IP>:18445` or `https://<NAS_IP>:18446` uses `admin` / `admin`
-- Change the password immediately after the first login
+- Direct access at `http://<NAS_IP>:18445` or `https://<NAS_IP>:18446` uses the console account set in the installer wizard (there is no default account)
 
 ### 2. Main Interface
 
@@ -448,7 +519,7 @@ The 3.9.9 panel is a single-page device view:
 
 | Area | Function |
 |------|----------|
-| Device card | Shows the running Android container; click "Connect" to cast |
+| Device card | Shows the running redroid container; click "Connect" to cast |
 | Toolbar | Back / Home / Menu / Volume / Rotate / Screenshot / Fullscreen |
 | File center | Upload, download, create directory, delete files |
 | Terminal | Whitelisted commands only (not an arbitrary shell) |
@@ -463,8 +534,8 @@ The 3.9.9 panel is a single-page device view:
 
 ### 4. Screen Controls
 
-- **Click**: left mouse click = Android touch
-- **Swipe**: hold the left button and drag = Android swipe
+- **Click**: left mouse click = AOSP touch
+- **Swipe**: hold the left button and drag = AOSP swipe
 - **Keyboard**: type directly into the focused field
 - **Back / Home / Menu / Volume / Rotate / Screenshot / Fullscreen**: use the on-screen toolbar
 - On mobile the layout is responsive; narrow screens use bottom navigation
@@ -478,7 +549,7 @@ The 3.9.9 panel is a single-page device view:
 ### 6. Terminal (ADB Debugging)
 
 1. Open "Terminal" and select the target device
-2. Enter whitelisted Android shell commands, for example:
+2. Enter whitelisted AOSP shell commands, for example:
 
    ```
    pm list packages
@@ -489,7 +560,7 @@ The 3.9.9 panel is a single-page device view:
 
 ### 7. File Management
 
-- The File Center browses, uploads, downloads, and deletes files inside Android
+- The File Center browses, uploads, downloads, and deletes files inside AOSP
 - Paths are whitelist-restricted; directory traversal is blocked
 
 ### 8. Quick Reference
@@ -506,7 +577,7 @@ The 3.9.9 panel is a single-page device view:
 
 ## ADB Connection
 
-> **Important**: ADB is an Android debugging channel — **it only runs commands, installs APKs, and debugs; it does NOT stream the screen**. To view the Android screen, use the browser panel (`http://<NAS_IP>:18445` or `https://<NAS_IP>:18446`). 3.9.9 includes a scrcpy channel inside fncast, but the panel uses its own controlled connection; third-party scrcpy clients are neither required nor recommended.
+> **Important**: ADB is an AOSP debugging channel — **it only runs commands, installs APKs, and debugs; it does NOT stream the screen**. To view the AOSP screen, use the browser panel (`http://<NAS_IP>:18445` or `https://<NAS_IP>:18446`). 3.9.9 includes a scrcpy channel inside fncast, but the panel uses its own controlled connection; third-party scrcpy clients are neither required nor recommended.
 
 ADB 5556 **binds to 127.0.0.1 by default** (security: ADB has no password), accessible from the NAS itself only. To connect from another LAN device (e.g. your PC), first manually open the port:
 
@@ -542,7 +613,7 @@ ss -tln | grep 5556
 
 It should show `0.0.0.0:5556`, meaning it's listening on all network interfaces.
 
-### 2. Connect to Android Container
+### 2. Connect to AOSP Container
 
 **Step 4: Connect from your PC**
 
@@ -554,15 +625,15 @@ adb connect <NAS_IP>:5556
 
 A successful connection shows `connected to <NAS_IP>:5556`.
 
-**Step 5: Enter Android shell**
+**Step 5: Enter AOSP shell**
 
 ```bash
 adb shell
 ```
 
-Once inside, you can run Android commands (e.g. `pm list packages` to list installed apps).
+Once inside, you can run AOSP commands (e.g. `pm list packages` to list installed apps).
 
-> You can also skip ADB and use Android shell directly in the "Terminal" of the Scrcpy interface.
+> You can also skip ADB and use AOSP shell directly in the "Terminal" of the Scrcpy interface.
 
 > ⚠️ **Security note**: ADB has no password authentication. When done, change back to `ADB_BIND=127.0.0.1` and restart the forwarder to avoid leaving the port exposed.
 
@@ -572,7 +643,7 @@ Once inside, you can run Android commands (e.g. `pm list packages` to list insta
 
 1. Click "File" or "Upload" in Scrcpy interface
 2. Select APK file to upload
-3. Click APK in file manager within Android container to install
+3. Click APK in file manager within redroid container to install
 
 > **Note**: This app is x86_64 architecture. Image has built-in ARM translation layer, most ARM apps can run; but ARM64 apps with anti-emulator detection or complex JIT may crash on startup (translation layer capability boundary).
 
@@ -588,13 +659,13 @@ fncast runs as a single host process and schedules capture/encode for low latenc
 
 ### 2. Background Service Streamlining
 
-After container startup, automatically disable unnecessary Android system services, releasing CPU and memory:
+After container startup, automatically disable unnecessary AOSP system services, releasing CPU and memory:
 - Bluetooth services (`com.android.bluetooth`, `com.android.bluetoothmidiservice`) — container has no Bluetooth hardware
 - NFC service (`com.android.nfc`) — container has no NFC hardware
 - Print service (`com.android.printspooler`) — container doesn't need printing
 - Backup services (`com.android.backupconfirm`, `com.android.sharedstoragebackup`) — container doesn't need backup
 
-> **Note**: `com.android.location.fused` (location fused service) cannot be disabled, it's a dependency of LocationManagerService, disabling will cause system_server crash and Android won't boot.
+> **Note**: `com.android.location.fused` (location fused service) cannot be disabled, it's a dependency of LocationManagerService, disabling will cause system_server crash and AOSP won't boot.
 
 ### 3. CPU Dynamic Frequency Scaling
 
@@ -606,7 +677,7 @@ Installation auto-configures CPU governor to dynamic frequency mode (schedutil/o
 
 ### 4. Serial Console Disabled by Default
 
-Android serial console (`androidboot.console=0`) disabled by default, reducing performance overhead from kernel log output. Developers can manually enable if needed (see below).
+AOSP serial console (`androidboot.console=0`) disabled by default, reducing performance overhead from kernel log output. Developers can manually enable if needed (see below).
 
 ### 5. GPU Hardware Acceleration
 
@@ -660,7 +731,7 @@ deploy:
 
 ## App Compatibility (honest tiers)
 
-This app runs Android apps on an x86_64 container with an ARM translation layer. Compatibility has clear boundaries:
+This app runs AOSP apps on an x86_64 container with an ARM translation layer. Compatibility has clear boundaries:
 
 ### ✅ Supported
 Most utility, productivity, media and system apps (x86-native or regular ARM translation paths). The mass-crash issue caused by the previous global background restriction has been fixed; **WeChat (including its Tinker hotfix mechanism) now runs normally after the missing 32-bit ARM library set was added**.
@@ -677,13 +748,13 @@ Most utility, productivity, media and system apps (x86-native or regular ARM tra
 | Anti-emulator apps | Coolapk | Detects the container/emulator and exits |
 | Apps with their own unstable SDKs | Bilibili (some builds) | Its crash-reporting SDK misbehaves in containers |
 
-> These are common boundaries of all x86 Android container solutions (Android-x86 / BlissOS alike). This app targets idle/automation/tool scenarios; social apps are out of scope.
+> These are common boundaries of all x86 redroid container solutions (AOSP-x86 / BlissOS alike). This app targets idle/automation/tool scenarios; social apps are out of scope.
 
 ## Hardware Passthrough & Acceleration
 
-This app passes the host GPU's **graphics** capabilities into the Android container (GPU host mode: `/dev/dri` device passthrough + shared host mesa/driver stack), choosing the route per platform and falling back when unsupported — no user intervention needed.
+This app passes the host GPU's **graphics** capabilities into the redroid container (GPU host mode: `/dev/dri` device passthrough + shared host mesa/driver stack), choosing the route per platform and falling back when unsupported — no user intervention needed.
 
-> **Hardware video encoding and decoding are both available and enabled by default.** Since 3.9.9 the package ships host-GPU hardware encoding plus upstream v0.2.0's H.264/HEVC/VP9 VA-API decoders. Both are decided at runtime from what `vainfo` actually reports: an unsupported driver, a package user without `/dev/dri/renderD*` access, or a missing VA-API entrypoint falls back to software automatically and never breaks the picture. The size limit is tiered by driver (3840x2160 on modern Intel/AMD, a conservative 1920x1088 on legacy radeon), overridable via `hwenc.maxsize`. Encoding can be turned off in the install wizard; decoding via `hwenc_ctl.sh decode off`. Check `hwenc.status` / `hwenc.decode` for the live state.
+> **Hardware video encoding and decoding are both available and enabled by default.** Since 3.9.9 the package ships host-GPU hardware encoding plus upstream's H.264/HEVC/VP9 VA-API decoders, and 4.0.0 upgrades the bundled component to upstream redroid-hwenc v0.4.0. Both are decided at runtime from what `vainfo` actually reports: an unsupported driver, a package user without `/dev/dri/renderD*` access, or a missing VA-API entrypoint falls back to software automatically and never breaks the picture. The size limit is tiered by driver (3840x2160 on modern Intel/AMD, a conservative 1920x1088 on legacy radeon), overridable via `hwenc.maxsize`. Encoding can be turned off in the install wizard; decoding via `hwenc_ctl.sh decode off`. Check `hwenc.status` / `hwenc.decode` for the live state.
 
 ### 1. Video HW decode/encode (three-layer architecture)
 
@@ -757,7 +828,7 @@ docker exec -u 0 androidemu-android setprop persist.sys.serialconsole 0
 │  │  android         │  │  (host service) │  │
 │  │  (redroid)       │  │                 │  │
 │  │                  │  │  HTTP  :18445   │  │
-│  │  Android 12      │  │  HTTPS :18446   │  │
+│  │ AOSP 12      │  │  HTTPS :18446   │  │
 │  │  ADB :5555       │  │  fncast HTTP    │  │
 │  │  bridge network  │  │  non-root user  │  │
 │  │  privileged      │  │                 │  │
@@ -782,15 +853,15 @@ androidemu goes through **3 core translation/conversion layers** from hardware t
 
 ### Layer 1: Containerization Layer (Docker)
 
-- Not a full VM, but **process-level container isolation**. Android userspace runs directly on the host Linux kernel
+- Not a full VM, but **process-level container isolation**. AOSP userspace runs directly on the host Linux kernel
 - Shares the same kernel with the host, **does not translate CPU instructions**, near-native performance
-- Provides filesystem, network, and process isolation; the Android container runs in `privileged` mode (required by upstream redroid for binder device access)
+- Provides filesystem, network, and process isolation; the redroid container runs in `privileged` mode (required by upstream redroid for binder device access)
 
 ### Layer 2: GPU Rendering Translation Layer
 
 | Mode | Scenario | Mechanism | FPS |
 |------|----------|-----------|-----|
-| GPU passthrough (host) | X86/ARM with usable DRI driver | Android OpenGL ES commands sent directly to host GPU driver, almost no translation overhead | capped at 45fps, typically 18–30fps |
+| GPU passthrough (host) | X86/ARM with usable DRI driver | AOSP OpenGL ES commands sent directly to host GPU driver, almost no translation overhead | capped at 45fps, typically 18–30fps |
 | Software rendering (swiftshader) | No GPU / missing driver / virtual GPU | **swiftshader** translates OpenGL ES into CPU instructions, with translation overhead | capped at 30fps, typically 15–25fps |
 
 - The installer checks capability: a `renderD` node plus a complete Mesa/DRI driver and a non-virtual GPU are required; otherwise it falls back to software rendering
@@ -798,20 +869,20 @@ androidemu goes through **3 core translation/conversion layers** from hardware t
 
 ### Layer 3: Display Capture & Encoding Layer
 
-- **scrcpy** captures frames via Android's surfaceflinger (falls back to `screenrecord` on failure)
+- **scrcpy** captures frames via AOSP's surfaceflinger (falls back to `screenrecord` on failure)
 - Encodes into **H.264**, native 576×1280 by default (`FNCAST_MAX_SIZE=1280`), 2.5–10Mbps
 - Transmits to the browser via **WebRTC**; media prefers P2P, and 3.9.9 no longer bundles a TURN relay
-- Browser decodes and displays; **Android system playback audio is enabled** (`audio_source=output`, Opus; the Codec2 software encoder is kept alive by `audio_fix.py`)
+- Browser decodes and displays; **AOSP system playback audio is enabled** (`audio_source=output`, Opus; the Codec2 software encoder is kept alive by `audio_fix.py`)
 
 ### Layer 4: ABI Instruction-Set Translation Layer (libndk_translation)
 
 - x86 images ship with Google's **libndk_translation**, translating ARM instructions to x86 via the Native Bridge mechanism
-- Current config (Android 12 image): `ro.dalvik.vm.native.bridge=libnb.so` (pointing at `libndk_translation.so`), `ro.enable.native.bridge.exec=1`
-- **Only 64-bit ARM (arm64-v8a) actually works**: the Android 12 image ships only the 64-bit translator; the 32-bit parts of `/system/lib/libndk_translation.so` and `libnb.so` are absent
+- Current config (AOSP 12 image): `ro.dalvik.vm.native.bridge=libnb.so` (pointing at `libndk_translation.so`), `ro.enable.native.bridge.exec=1`
+- **Only 64-bit ARM (arm64-v8a) actually works**: the AOSP 12 image ships only the 64-bit translator; the 32-bit parts of `/system/lib/libndk_translation.so` and `libnb.so` are absent
 - `armeabi-v7a` (32-bit ARM) **installs but cannot run**: the app installs and shows an icon, then fails at launch because the 32-bit translator is missing (`dlopen` reports `is for EM_ARM (40) instead of EM_386`, or the process crashes during init). Apps that only ship 32-bit builds (JD, Xiaohongshu, Toutiao) fall into this category; use a 64-bit APK instead
-- A 32-bit translator does exist elsewhere: the complete 32-bit + 64-bit translator set has been extracted from Google's official **Android 11 (API 30) x86_64** image (`libndk_translation.so`, 22 proxy libs, `lib/arm` and `lib64/arm64` guest libs, `bin/arm{,_64}/linker`, `ndk_translation.rc` and `binfmt_misc` configs), and 32-bit apps (JD, Xiaohongshu) launch normally on an Android 11 container. **Cross-version injection does not work**: putting the Android 11 translator into an Android 12 container boots and installs fine, but app processes crash during init (`SIGSEGV` in `AppProcessPostInit`). This capability is not shipped and not scheduled; the approach above is theoretically workable and would be evaluated in a later release
+- A 32-bit translator does exist elsewhere: the complete 32-bit + 64-bit translator set has been extracted from Google's official **AOSP 11 (API 30) x86_64** image (`libndk_translation.so`, 22 proxy libs, `lib/arm` and `lib64/arm64` guest libs, `bin/arm{,_64}/linker`, `ndk_translation.rc` and `binfmt_misc` configs), and 32-bit apps (JD, Xiaohongshu) launch normally on an AOSP 11 container. **Cross-version injection does not work**: putting the AOSP 11 translator into an AOSP 12 container boots and installs fine, but app processes crash during init (`SIGSEGV` in `AppProcessPostInit`). This capability is not shipped and not scheduled; the approach above is theoretically workable and would be evaluated in a later release
 - Image does **not** include libhoudini (Intel's other closed-source solution, must be obtained separately) or QEMU translator (only related property files, not an actual translator)
-- ARM devices: Android arm64 native, no translation layer needed
+- ARM devices: AOSP arm64 native, no translation layer needed
 
 ### Full Data Flow
 
@@ -822,7 +893,7 @@ User clicks in browser
 WebRTC receives H.264 ←── P2P (optional own TURN) ←── scrcpy encodes ←── surfaceflinger captures
     │                                                          │
     │                                                          ▼
-    │                                                   Android 12 (redroid)
+    │                                                  AOSP 12 (redroid)
     │                                                          │
     │                                                          ▼
     │                                                   GPU Rendering Layer
@@ -853,7 +924,7 @@ cat /var/apps/androidemu/config/privilege
 # Host side: any process of this app running as root (expect no output)
 ps -eo user,pid,args | grep -E '/@appcenter/androidemu|/var/apps/androidemu' | grep '^root'
 
-# Container side: identity of Android system services (container namespace)
+# Container side: identity of AOSP system services (container namespace)
 docker top androidemu-android | awk 'NR>1 && $1=="root"' | head
 ```
 
@@ -865,7 +936,7 @@ Actual runtime identity of each component:
 | `boot_guard` / `fncast_daemon` | `docker-androidemu` |
 | fncast screen service | `docker-androidemu` (host process, not privileged) |
 | Background dexopt scheduling | container `shell` (uid 2000) |
-| Android system services (init / netd / vold / installd / ueventd / storaged / zygote) | container `root` (required to run Android) |
+| AOSP system services (init / netd / vold / installd / ueventd / storaged / zygote) | container `root` (required to run AOSP) |
 
 The last row lists processes **inside the container namespace**, not on the host. Container root cannot touch the host: no writable host bind mounts, no extra capabilities, and a custom seccomp filter blocks kernel-module loading, kexec, system power control, swap and clock changes.
 
@@ -876,9 +947,9 @@ The last row lists processes **inside the container namespace**, not on the host
 | App | `run-as` | Containers | In-container root processes |
 |---|---|---|---|
 | OpenCode 1.19.x, published | `package` | none (CLI + unix socket) | 0 |
-| This app | `package` | `android` (privileged, required by redroid) | Android system services (init/netd/vold/installd/ueventd/storaged/zygote), unavoidable when running Android |
+| This app | `package` | `android` (privileged, required by redroid) | AOSP system services (init/netd/vold/installd/ueventd/storaged/zygote), unavoidable when running AOSP |
 
-The difference is product shape: OpenCode does not run an Android userspace, so it has no Android system processes. This app does, and `init`/`netd`/`vold` must start as root. The app itself and all of its helper processes (gateway, supervisors, fncast, dexopt scheduling) are non-root on the host.
+The difference is product shape: OpenCode does not run an AOSP userspace, so it has no AOSP system processes. This app does, and `init`/`netd`/`vold` must start as root. The app itself and all of its helper processes (gateway, supervisors, fncast, dexopt scheduling) are non-root on the host.
 
 ---
 
@@ -888,13 +959,13 @@ Step 2 of the install wizard, "Privilege Level", lets the user pick a runtime le
 
 | Level | Content | For |
 |---|---|---|
-| **No root** (strictest) | Every feature works (Android, streaming, installing APKs over ADB); but the container keeps no `su`, `adbd` never runs as root, `adb root` is refused, and the ADB forward is pinned to `127.0.0.1`. Dangerous syscalls stay blocked by the denylist. Re-verified at runtime by `scripts/root_lockdown.sh` | When nobody — including you — should be able to obtain container root from outside |
-| **Required only** (default) | Keeps the custom seccomp filter: blocks loading/unloading kernel modules, `kexec`, rebooting the host, toggling swap, changing system time, and direct IO port access. Normal Android use (boot, streaming, audio, ADB, installing apps, gaming) is unaffected | Almost everyone |
+| **No root** (strictest) | Every feature works (AOSP, streaming, installing APKs over ADB); but the container keeps no `su`, `adbd` never runs as root, `adb root` is refused, and the ADB forward is pinned to `127.0.0.1`. Dangerous syscalls stay blocked by the denylist. Re-verified at runtime by `scripts/root_lockdown.sh` | When nobody — including you — should be able to obtain container root from outside |
+| **Required only** (default) | Keeps the custom seccomp filter: blocks loading/unloading kernel modules, `kexec`, rebooting the host, toggling swap, changing system time, and direct IO port access. Normal AOSP use (boot, streaming, audio, ADB, installing apps, gaming) is unaffected | Almost everyone |
 | **Full** | Lifts the above filter (`seccomp=unconfined`); those high-risk operations become available inside the container | Debugging on a NAS you own, when you know the consequences |
 
 - The choice is stored in `/vol1/@appdata/androidemu/root-level` and honoured on upgrade and every start — it is not reset by reboots. To change it, reinstall and pick again.
-- **All three levels run the Android container in Docker privileged mode** — a hard requirement of redroid: in an unprivileged container `/sys` is read-only and `system_server`, `installd`, `netd` crash immediately, so Android never boots (measured; even with all capabilities and all devices granted). "No root" therefore means **closing every user-reachable root entry** (no `su`, `adb root` refused, ADB bound to localhost only), not dropping privileged mode. The app itself never requests host root at any level. The wizard states this explicitly and tells users to abort if they don't accept it.
-- This app **does not request host root**: it runs as `run-as=package`, and no host-side process of this app runs as root; install, upgrade and uninstall never create any temporary root container (data removal happens inside the app's own Android container and is finished by the package user; GPU device-node permissions are relaxed inside that same container, without touching host device permissions and without any extra container). Root inside the container lives only in that container's namespace and is unrelated to host root.
+- **All three levels run the redroid container in Docker privileged mode** — a hard requirement of redroid: in an unprivileged container `/sys` is read-only and `system_server`, `installd`, `netd` crash immediately, so AOSP never boots (measured; even with all capabilities and all devices granted). "No root" therefore means **closing every user-reachable root entry** (no `su`, `adb root` refused, ADB bound to localhost only), not dropping privileged mode. The app itself never requests host root at any level. The wizard states this explicitly and tells users to abort if they don't accept it.
+- This app **does not request host root**: it runs as `run-as=package`, and no host-side process of this app runs as root; install, upgrade and uninstall never create any temporary root container (data removal happens inside the app's own redroid container and is finished by the package user; GPU device-node permissions are relaxed inside that same container, without touching host device permissions and without any extra container). Root inside the container lives only in that container's namespace and is unrelated to host root.
 - Verify afterwards: `docker exec androidemu-android grep Seccomp /proc/1/status` — `Seccomp: 2` for "Required only", `Seccomp: 0` for "Full".
 
 ---
@@ -905,10 +976,10 @@ This app has passed fnOS official 7-point self-check (basic info, permission dec
 
 ### 1. Privileged Container
 
-- **Status**: Only `androidemu-android` (redroid Android main container) uses `privileged: true`; fncast runs as a host process under the package user with no privileges and there is no separate screen-service container
-- **Necessity**: redroid upstream (remote-android/redroid-doc) official deployment requires `--privileged`, Android depends on kernel binder communication, container needs to mount/access binder device and create device nodes
+- **Status**: Only `androidemu-android` (redroid AOSP main container) uses `privileged: true`; fncast runs as a host process under the package user with no privileges and there is no separate screen-service container
+- **Necessity**: redroid upstream (remote-android/redroid-doc) official deployment requires `--privileged`, AOSP depends on kernel binder communication, container needs to mount/access binder device and create device nodes
 - **Non-privileged alternative tested infeasible**: Non-privileged + device_cgroup_rule + mount binderfs + cap-add=ALL + seccomp=unconfined, container exits with ExitCode 0 silently, can't boot (redroid-doc issue #591 still open)
-- **Impact control**: Privilege only applies inside container (container root = Android system initialization needs), not equal to host root; app itself runs as `docker-androidemu` user, doesn't request host root
+- **Impact control**: Privilege only applies inside container (container root = AOSP system initialization needs), not equal to host root; app itself runs as `docker-androidemu` user, doesn't request host root
 
 ### 2. Non-root App Process
 
@@ -918,7 +989,7 @@ This app has passed fnOS official 7-point self-check (basic info, permission dec
 
 ### 3. Network Mode (3.9.9: fncast host service + Docker ports)
 
-- `androidemu-android` runs Android on a bridge network; fncast listens on the host at 18445 (HTTP) and 18446 (HTTPS), with no extra container
+- `androidemu-android` runs AOSP on a bridge network; fncast listens on the host at 18445 (HTTP) and 18446 (HTTPS), with no extra container
 - 3.9.9 prefers P2P and supports either the configurable built-in TURN or a user-provided TURN for complex NAT
 - **Impact**: only 18445/18446 (console and signaling) plus 5556 (ADB, localhost by default) are exposed; the container still does not use privileged; TLS is provided by fncast's self-signed certificate or a front reverse proxy
 
@@ -954,13 +1025,13 @@ This app has passed fnOS official 7-point self-check (basic info, permission dec
 - **Legal responsibility**: GMS (Google Mobile Services) is proprietary software of Google LLC, protected by copyright. This project does not directly distribute GMS binaries, for personal research only. Use of GMS is subject to Google's Terms of Service, and legal responsibility rests with the user
 - **Compliant alternative**: If only basic features like push notifications, location, and maps are needed, the open-source microG (Apache 2.0 license) is recommended, with no legal risk
 - **Auto-cleanup after GMS install**: After successful GMS installation, the GMS file carrier image (~700MB) is automatically removed to free disk space, no manual cleanup needed
-- **GMS parallel pre-download**: When GMS is selected during installation, the GMS image is downloaded in parallel with the Android system image in the background; after container boot, files are extracted directly, significantly reducing total installation time
+- **GMS parallel pre-download**: When GMS is selected during installation, the GMS image is downloaded in parallel with the AOSP system image in the background; after container boot, files are extracted directly, significantly reducing total installation time
 - **Domestic mirror acceleration**: GMS image pull supports multi-source fallback (Nanjing University ghcr.nju.edu.cn → DaoCloud docker.m.daocloud.io → GHCR official), automatically selecting the fastest available source in domestic network environments
 - **Auto-retry on failure**: If GMS installation encounters boot timeout or image pull failure, the installation marker file is not removed; it automatically retries on next container boot, avoiding the "thought it was installed but actually wasn't" issue
 
 ### 8. TUN Device & VPN/Proxy App Compatibility
 
-- **Status**: Since v3.8.8, the `/dev/net/tun` virtual network device is mounted into the Android container; the install script auto-detects and creates the host tun device
+- **Status**: Since v3.8.8, the `/dev/net/tun` virtual network device is mounted into the redroid container; the install script auto-detects and creates the host tun device
 - **Purpose**: Only for compatibility with apps requiring virtual network interfaces (e.g. enterprise remote access, legitimate VPN services), scoped to the container only, does not affect host network security
 - **Security statement**: This application does not encourage or support any use of proxy or VPN tools that violates national communications regulations; users must comply with local laws, and all liability for illegal use rests with the user
 - **Permission impact**: TUN is a standard Linux virtual network device, does not add host privileges, and does not break container isolation boundaries
@@ -968,7 +1039,7 @@ This app has passed fnOS official 7-point self-check (basic info, permission dec
 ### 9. SELinux, In-Container Root and the v3.8.9 seccomp Hardening
 
 - **SELinux status**: `getenforce` inside the container returns `Disabled` because the fnOS kernel **does not load the SELinux LSM** (verified: `/sys/kernel/security/lsm` = `capability,landlock,lockdown,yama,bpf,apparmor,ima,evm` — the host uses AppArmor), and `/sys/fs/selinux` is absent inside the container. SELinux therefore **cannot** be enabled by this application (the kernel does not provide the module — it was not "left unpatched"); forcing it via redroid boot parameters blocks in-container system services and prevents the container from booting (tested, reverted in v3.8.8)
-- **The real boundary of in-container root (stated plainly)**: the Android main container `androidemu-android` must run `privileged` because of the upstream redroid requirement (non-privileged variants never reach the boot stage — see [redroid-doc #591](https://github.com/remote-android/redroid-doc/issues/591)). Because of that, in-container root is **not** the same as root in an ordinary unprivileged container: Docker lifts the default seccomp/AppArmor constraints under `privileged`, and `cap_drop` / device rules **no longer take effect** (verified: CapEff stays at the full `0x1ffffffffff`). What this application does to narrow it down: ① the passed-through devices are trimmed to the three required ones (`/dev/dri`, `/dev/binder`, `/dev/net/tun`); ② a custom seccomp filter rejects the most dangerous syscalls with `EPERM` (next bullet)
+- **The real boundary of in-container root (stated plainly)**: the AOSP main container `androidemu-android` must run `privileged` because of the upstream redroid requirement (non-privileged variants never reach the boot stage — see [redroid-doc #591](https://github.com/remote-android/redroid-doc/issues/591)). Because of that, in-container root is **not** the same as root in an ordinary unprivileged container: Docker lifts the default seccomp/AppArmor constraints under `privileged`, and `cap_drop` / device rules **no longer take effect** (verified: CapEff stays at the full `0x1ffffffffff`). What this application does to narrow it down: ① the passed-through devices are trimmed to the three required ones (`/dev/dri`, `/dev/binder`, `/dev/net/tun`); ② a custom seccomp filter rejects the most dangerous syscalls with `EPERM` (next bullet)
 - **v3.8.9 seccomp hardening**: the redroid service in `docker-compose.yaml` uses `security_opt: seccomp=<app-dir>/docker/androidemu-redroid-seccomp.json` (default-allow + deny `init_module`/`finit_module`/`delete_module`, `kexec_load`/`kexec_file_load`, `reboot`, `swapon`/`swapoff`, `acct`, `iopl`/`ioperm`, `settimeofday`/`clock_settime`). Inside a container these calls would otherwise act on the whole NAS (e.g. `reboot` would reboot the NAS, changing the clock would affect other services on it). Verified: `Seccomp: 2` inside the container, `insmod` returns Operation not permitted, while boot, casting/audio (Codec2 Opus), ADB, APK installs and container stop/rebuild all still work
 - **Existing attack-surface reductions**: ADB 5556 binds to `127.0.0.1` only by default (opt-in from the panel; the image is a userdebug build, i.e. whoever reaches 5556 gets in-container root — close it when done); `su` does not exist at any of the six common paths (`/system/bin`, `/system/xbin`, `/sbin`, …) — stronger than permission tightening, and it stays that way after container rebuilds; no Magisk is bundled; the app itself runs as the `docker-androidemu` user (run-as=package) with no host root resident processes
 - **Residual risk (not glossed over)**: if in-container root is obtained (e.g. from outside via self-opened ADB, or by installing an untrusted APK carrying a privilege-escalation exploit), its reach is **not limited to the container** — a privileged container's `/dev` contains host device nodes (disks, `/dev/mem`, …). That is an inherent property of the upstream-required `privileged` flag, and Docker cannot narrow it while keeping privileged (`cap_drop` is ignored — verified). The v3.8.9 seccomp filter closes the most direct escape/damage paths, but it cannot remove that inherent property. Therefore: do not expose this app's ports directly to the internet; open ADB on the LAN only when needed and close it afterwards; install only APKs from trusted sources
@@ -979,7 +1050,7 @@ This app has passed fnOS official 7-point self-check (basic info, permission dec
   ss -tln | grep 5556                                                    # expect 127.0.0.1
   cat /vol1/@appdata/androidemu/security.status                          # written by each deployment
   ```
-- **Relationship with fnOS audit**: fnOS security audit focuses on whether the application runs as host root or breaks container isolation to affect the host. The in-container root is a necessary condition for Android system operation (upstream redroid technical requirement), and the application itself does not request host root; the mitigation measures and residual risk are stated above and can all be reproduced and verified on the device
+- **Relationship with fnOS audit**: fnOS security audit focuses on whether the application runs as host root or breaks container isolation to affect the host. The in-container root is a necessary condition for AOSP system operation (upstream redroid technical requirement), and the application itself does not request host root; the mitigation measures and residual risk are stated above and can all be reproduced and verified on the device
 
 ---
 
@@ -999,13 +1070,13 @@ sh /vol1/@appcenter/androidemu/scripts/fncast_daemon.sh status
 ```
 If `boot_guard.log` still contains "画面服务进程不在", the installed build is not the fixed 3.9.9 — upgrade it.
 
-### Q: "Unable to install Android Emulator (China) - Unknown error" when installing via fnOS mobile app
+### Q: "Unable to install YunXia - Unknown error" when installing via fnOS mobile app
 
 A: This is a generic error from the **fnOS mobile app** App Center, occurring at the app center level (before the installation script runs). It is not an issue with this application.
 
 **Possible causes and solutions:**
 1. **Use the web version first**: Open the fnOS management page in a desktop browser and install via the web App Center. The mobile app occasionally throws this "Unknown error", while the web version usually works fine
-2. **Check disk space**: The Android image is about 2GB, plus temporary files require at least 4GB of free space
+2. **Check disk space**: The redroid image is about 2GB, plus temporary files require at least 4GB of free space
 3. **Restart the fnOS app**: Fully close the app and reopen it, then try again
 4. **Manual installation**: Download the fpk package and upload it via the web version's "Manual Install"
 
@@ -1030,7 +1101,7 @@ A: First check whether the **dependency app "binder_linux"** is installed and en
 
 If the driver is already installed (or the ARM device natively supports it) but this error still appears, please feedback via any link in the "Feedback Links & Channels" section below, and include `/var/apps/androidemu/var/uninstall_init.log` or the corresponding installation log so we can investigate the specific cause.
 
-### Q: Installation fails with "App Android Emulator (China) installation failed. Reason: Application callback script execution exception."
+### Q: Installation fails with "App YunXia installation failed. Reason: Application callback script execution exception."
 
 A: This is caused by an error when fnOS App Center executes the installation callback script (install_callback). Common causes and troubleshooting:
 
@@ -1115,7 +1186,7 @@ A: This is the default prompt from fnOS nginx gateway when it can't reach the ba
 
 **Most common cause: Just installed/just started, backend service not ready yet**
 
-The Android container takes 1-2 minutes on first boot (pulling image, initializing, starting system services). During this time the Go gateway or fncast is not ready yet, and fnOS gateway directly returns 502. **Wait 1-2 minutes then refresh the page.**
+The redroid container takes 1-2 minutes on first boot (pulling image, initializing, starting system services). During this time the Go gateway or fncast is not ready yet, and fnOS gateway directly returns 502. **Wait 1-2 minutes then refresh the page.**
 
 **By version:**
 
@@ -1172,13 +1243,13 @@ A: 3.9.9 media goes through fncast and no longer depends on TURN/PUBLIC_IP. Chec
 4. Local health: `curl -s http://127.0.0.1:18445/health`, check the `video`/`audio` fields
 5. Logs: `tail -40 /vol1/@appdata/androidemu/fncast.log` and `avd.log`
 
-For external access, the fnOS reverse proxy passes only TCP, so WebRTC UDP media cannot traverse it; provide your own STUN/TURN and make the ports reachable, otherwise the panel keeps spinning.
+For external access, the fnOS reverse proxy passes only TCP, so WebRTC UDP media cannot traverse it; use the built-in TURN (3478 TCP/UDP plus relay range 50000-50029 UDP) or your own STUN/TURN and make the ports reachable, otherwise the panel keeps spinning.
 
 ### Q: Container restarts repeatedly
 
 A: Common causes and troubleshooting:
 
-**1. Check Android container logs**
+**1. Check redroid container logs**
 
 ```bash
 docker logs androidemu-android
@@ -1188,13 +1259,13 @@ docker logs androidemu-android
 
 | Log keyword | Cause | Solution |
 |------------|-------|----------|
-| Errors related to `gpu`, `dri`, `SurfaceFlinger` | GPU passthrough failed | See GPU fix commands in "Android container memory very low" below |
+| Errors related to `gpu`, `dri`, `SurfaceFlinger` | GPU passthrough failed | See GPU fix commands in "redroid container memory very low" below |
 | `out of memory`, `lowmemory` | Insufficient RAM | Close other apps, keep at least 2GB free |
 | Errors related to `binder`, `binderfs` | binder support missing | Install and enable the `binder_linux` dependency app (`binder_linux_driver`) from App Center first |
 
 **3. ARM device extra check:** Confirm compose has `androidboot.redroid_gpu_mode=guest` (software rendering), ARM devices usually have no GPU passthrough.
 
-**4. fncast repeatedly stops or the panel disconnects:** check `fncast.log` for `bind: address already in use` (an old instance still holds 18445; run `fncast_daemon.sh stop` then `start`) and for repeated EOF lines (the scrcpy channel dropped; restart the Android container if it persists).
+**4. fncast repeatedly stops or the panel disconnects:** check `fncast.log` for `bind: address already in use` (an old instance still holds 18445; run `fncast_daemon.sh stop` then `start`) and for repeated EOF lines (the scrcpy channel dropped; restart the redroid container if it persists).
 
 ```bash
 tail -50 /vol1/@appdata/androidemu/fncast.log
@@ -1260,7 +1331,7 @@ A: This happens when NAS Docker cannot access the image registry (the ~2GB Redro
 
 A: Yes, this is normal behavior, not a bug.
 
-**Cause:** After GMS installation completes, the Android container restarts. During reboot, the system reinitializes GMS core components (GmsCore, GoogleServicesFramework, Play Store, etc.), which perform in the background:
+**Cause:** After GMS installation completes, the redroid container restarts. During reboot, the system reinitializes GMS core components (GmsCore, GoogleServicesFramework, Play Store, etc.), which perform in the background:
 - First-boot dex optimization (dex2oat)
 - Google Services Framework registration and permission initialization
 - Play Store app list sync
@@ -1380,7 +1451,7 @@ A: **v3.7.0+ users**: Open the app page. If the upstream service is temporarily 
 - **Health Status**: Auto-detects boot status, uptime, OOM kills, whether surfaceflinger/agent are running
 - **One-Click Fix Buttons**:
   - "Fix GPU/Screen": Auto chmod /dev/dri + restart surfaceflinger (fixes screen freeze caused by GPU permission issues)
-  - "Restart Android Container": Restarts the entire Android container
+  - "Restart AOSP Container": Restarts the entire redroid container
   - "Restart Screen Service": Restarts only surfaceflinger, other processes unaffected
 
 **General troubleshooting (all versions):**
@@ -1394,7 +1465,7 @@ A: **v3.7.0+ users**: Open the app page. If the upstream service is temporarily 
    docker ps --filter name=androidemu
    ```
 
-   Check if Android finished booting:
+   Check if AOSP finished booting:
    ```bash
    docker exec androidemu-android getprop sys.boot_completed
    ```
@@ -1405,11 +1476,11 @@ A: **v3.7.0+ users**: Open the app page. If the upstream service is temporarily 
    ```
 5. If none of the above works, please capture a screenshot or screen recording of the lag, and export the Docker container logs as a text file, then submit via any of the feedback channels below
 
-### Q: Android container memory is very low (<300MB), device stays offline
+### Q: redroid container memory is very low (<300MB), device stays offline
 
 > Virtual GPUs (vmwgfx / virtio_gpu / qxl / cirrus / simpledrm, etc.) are detected at install time and software rendering is selected up front; the boot guard also falls back within 90 seconds if `surfaceflinger` keeps restarting. Stale fallback markers are validated against the current render mode.
 
-A: A normal Android 12 should use 300MB+ after boot. If the container is running but memory is only 100-200MB, Android has not finished booting (`boot_completed != 1`), so fncast cannot attach over scrcpy and the device never comes online. Troubleshoot:
+A: A normal AOSP 12 should use 300MB+ after boot. If the container is running but memory is only 100-200MB, AOSP has not finished booting (`boot_completed != 1`), so fncast cannot attach over scrcpy and the device never comes online. Troubleshoot:
 
 **1. Check boot status:**
 ```bash
@@ -1433,11 +1504,11 @@ bash /var/apps/androidemu/scripts/boot_guard.sh status
 
 | Diagnosis / keyword | Cause | Fix |
 |--------------------|-------|-----|
-| `privileged=false` | container lost privileges (Android cannot initialize) | App Center "Disable → Enable" to recreate the container; if it persists, report it |
+| `privileged=false` | container lost privileges (AOSP cannot initialize) | App Center "Disable → Enable" to recreate the container; if it persists, report it |
 | logcat shows `binder` errors, `container_binder` empty | kernel binder unavailable | Install and enable the `binder_linux` dependency app from App Center, then `docker restart androidemu-android` |
 | `logcat_gpu_drm_hits` high / `EGLConfig` / `Failed to open /dev/dri` | GPU passthrough fails inside the container | The guard falls back to software rendering automatically; you may also run the GPU fix commands below |
 | `out of memory`, `lowmemory` | Insufficient RAM | Close other apps, keep at least 2GB free |
-| `zygote` restarting | System service crash | Reinitialize data volume (wipes Android data): `docker compose -p androidemu down && docker volume rm androidemu-data && docker compose -p androidemu up -d` |
+| `zygote` restarting | System service crash | Reinitialize data volume (wipes redroid data): `docker compose -p androidemu down && docker volume rm androidemu-data && docker compose -p androidemu up -d` |
 
 > When reporting a boot problem, simply attach the contents of `boot_diag.status` — it already includes container state, privileged/devices, binder, GPU hit counts and the key logcat lines.
 
@@ -1458,7 +1529,7 @@ Step 3: Wait 60 seconds for service restart
 sleep 60
 ```
 
-Step 4: Confirm Android boot completed
+Step 4: Confirm AOSP boot completed
 ```bash
 docker exec androidemu-android getprop sys.boot_completed
 ```
@@ -1474,7 +1545,7 @@ tail -30 /vol1/@appdata/androidemu/fncast.log
 
 3.9.9 no longer requires any third-party agent: fncast connects to the container over scrcpy directly, and `health` returning `ok` means it is working. If `status` says stopped while the process actually exists, 3.9.9 rewrites the pid by process name and does not start a duplicate.
 
-### Q: Android container starts very slowly (over 5 minutes), memory fluctuates a lot, system unstable
+### Q: redroid container starts very slowly (over 5 minutes), memory fluctuates a lot, system unstable
 
 A: Versions before v3.8.3 had an issue with lmkd (Low Memory Killer Daemon) thresholds being too low: the default maximum threshold was only 315MB, which was too aggressive for large memory systems, causing frequent killing of empty processes during startup and repeated restarts of system services. This manifested as slow startup, memory fluctuating between 2.0-2.5GB, and the device staying offline for a long time.
 
@@ -1495,11 +1566,11 @@ A: 3.9.9 media is handled by fncast and no longer depends on TURN/PUBLIC_IP. Che
 4. Local health: `curl -s http://127.0.0.1:18445/health`, check the `video`/`audio` fields
 5. Logs: `tail -40 /vol1/@appdata/androidemu/fncast.log` and `avd.log`
 
-For external access, the fnOS reverse proxy passes only TCP, so WebRTC UDP media cannot traverse it; provide your own STUN/TURN and make the ports reachable, otherwise the panel keeps spinning.
+For external access, the fnOS reverse proxy passes only TCP, so WebRTC UDP media cannot traverse it; use the built-in TURN (3478 TCP/UDP plus relay range 50000-50029 UDP) or your own STUN/TURN and make the ports reachable, otherwise the panel keeps spinning.
 
 ### Q: No sound / Low volume
 
-A: 3.9.9 returns **Android system playback audio** (`audio_source=output`, Opus), not the microphone. Check in order:
+A: 3.9.9 returns **AOSP system playback audio** (`audio_source=output`, Opus), not the microphone. Check in order:
 
 1. The audio switch is enabled in connection settings
 2. Both in-container media volume and browser/system volume (final volume is their product)
@@ -1514,7 +1585,7 @@ A: The fnOS reverse proxy passes only TCP, so WebRTC media (UDP) cannot traverse
 
 ### Q: How to delete files uploaded via the file center / install an APK manually?
 
-A: 3.9.9 no longer uses a third-party casting container's download directory; uploads land in the Android container at `/data/local/tmp` and can be managed directly:
+A: 3.9.9 no longer uses a third-party casting container's download directory; uploads land in the redroid container at `/data/local/tmp` and can be managed directly:
 
 ```bash
 # List uploaded APKs
@@ -1529,7 +1600,7 @@ If installation fails, read the `pm install` error: `INSTALL_FAILED_INVALID_APK`
 
 ### Q: How to uninstall
 
-A: Click "Uninstall" in fnOS App Center. Container data (Android /data partition) kept in Docker volume, to completely remove:
+A: Click "Uninstall" in fnOS App Center. Container data (AOSP /data partition) kept in Docker volume, to completely remove:
 ```bash
 docker volume rm androidemu_data
 ```
@@ -1551,13 +1622,13 @@ docker rm -f androidemu-android 2>/dev/null
 
 Key technical conclusions verified during development, for secondary development reference:
 
-- **com.android.location.fused absolutely cannot be disabled**: It's a dependency of LocationManagerService, disabling causes system_server crash, Android won't boot
+- **com.android.location.fused absolutely cannot be disabled**: It's a dependency of LocationManagerService, disabling causes system_server crash, AOSP won't boot
 - **androidboot.use_memfd=1 unsafe on redroid 12**: Causes LocationManagerService crash, init kills zygote, memory drops from 600-700MB to 400MB, container can't start
 - **Detect dependency apps by device node not directory name**: App Center display name and actual directory name may differ, detecting `/dev/binder` more reliable than `/var/apps/binder_linux_driver`
 - **BusyBox su resets environment variables**: Non-root transformation can't use su -c internal export to pass env vars, should set directly in docker-compose environment
 - **Disable Bluetooth with pm disable not svc disable**: svc disable gets auto-restarted by system, pm disable can completely disable
 - **fnOS Docker no host hairpin capability**: Bridge containers can't access host LAN IP, ADB port needs socat forwarding
-- **redroid Android main container must be privileged**: Upstream official requirement, non-privileged tested can't boot, but only applies inside container, app itself doesn't request host root
+- **redroid AOSP main container must be privileged**: Upstream official requirement, non-privileged tested can't boot, but only applies inside container, app itself doesn't request host root
 - **Upgrade scripts must be robust**: fnOS upgrade process first executes old version uninstall_init, any command failure or stdout output causes "script execution error with unknown reason", must set +e + output redirect + all commands || true
 - **CRLF line endings cause Linux script errors**: All shell/Python scripts must use LF line endings, otherwise `$'\r': command not found`
 - **App process downgrade needs attention to IPC**: After gateway.py downgrade, `is_mine(pid)` can only check current user processes, audio watchdog must also downgrade to same user, otherwise gets repeatedly started
@@ -1568,7 +1639,7 @@ Key technical conclusions verified during development, for secondary development
 - **OPUS encoder is enabled via Codec2**: the redroid image already has the opus library (/system/lib64/libcodec2_soft_opusenc.so) and the swcodec c2.android.opus.encoder entry, but the Codec2 software codec is disabled by default; v3.8.9 enables it via setprop debug.stagefright.ccodec=1 + c2software=1 and a media service restart (no OMX alias injection needed; the old media_codecs_google_audio.xml approach is deprecated)
 - **`cap_drop` is ignored under privileged; seccomp still applies**: with `privileged: true` plus `cap_drop`, CapEff inside the container remains the full `0x1ffffffffff` (Docker records the CapDrop entry but does not apply it), so capabilities cannot be used to narrow a privileged container; however `security_opt: seccomp=<profile>` **is** applied under privileged (`Seccomp: 2` inside the container), which is what v3.8.9 uses to deny module loading / kexec / reboot / swap / clock changes
 - **no-new-privileges is NOT enabled in this app**: testing showed it breaks in-container process permissions (audio/video encoding) for redroid, so it is not used; escalation protection is instead provided by binding ADB to 127.0.0.1 only, disabling the userdebug `su`, running fncast as the unprivileged package user, and attaching a custom seccomp filter to the redroid container.
-- **The keystore fix must tolerate a missing file**: `/data/misc/keystore/persistent.sqlite` is the keystore2 (Android 11+) database; treating "owner mismatch = corrupt" would flag Android 9/10 (which have no such file) as corrupt → delete DB + restart the container every 60s → infinite loop. Since v3.8.9 it is treated as "not applicable" when the file is absent
+- **The keystore fix must tolerate a missing file**: `/data/misc/keystore/persistent.sqlite` is the keystore2 (AOSP 11+) database; treating "owner mismatch = corrupt" would flag AOSP 9/10 (which have no such file) as corrupt → delete DB + restart the container every 60s → infinite loop. Since v3.8.9 it is treated as "not applicable" when the file is absent
 
 ---
 
@@ -1584,11 +1655,17 @@ To use a trusted certificate, replace the certificate/key used by 18446 with a r
 
 1. **Audio**: v3.8.9 has fully fixed the OPUS audio encoder (via Codec2), enabled by default; 3.9.2 fixed an audio-repair watchdog lock-contention issue (audio now self-heals after container restarts). Note: output volume matches host system volume (if container is at 100% but host is at 50%, output is 50%)
 7. **Video hardware codec**: hardware encoding and decoding both shipped with 3.9.9 and are enabled by default, gated on what `vainfo` actually reports. Each falls back to software independently when the driver, frame size, or host `/dev/dri/renderD*` access is unavailable. Size limits are tiered by driver rather than hard-coded per vendor. Decoding can be disabled with `hwenc_ctl.sh decode off`.
-2. **External network access**: fnOS reverse proxy only passes TCP, so WebRTC media (UDP) cannot traverse it; provide your own STUN/TURN, with no WebSocket fallback
+2. **External network access**: fnOS reverse proxy only passes TCP, so WebRTC media (UDP) cannot traverse it; use the built-in configurable TURN (default external port 3478, relay range 50000-50029) or your own STUN/TURN. 4.0.0 also adds a WebSocket casting mode you can switch to when WebRTC is unavailable
 3. **fnOS APP**: Some versions have limited WebRTC support in their WebView, so a mobile browser is recommended
 4. **ARM app compatibility**: ARM64 apps with anti-emulator detection or complex JIT may crash (translation layer capability boundary)
-5. **redroid privileged mode**: Android main container needs privileged (redroid upstream official requirement, non-privileged tested can't boot), but only applies inside container, app itself doesn't request host root
+5. **redroid privileged mode**: AOSP main container needs privileged (redroid upstream official requirement, non-privileged tested can't boot), but only applies inside container, app itself doesn't request host root
 6. **Casting authorization**: 3.9.9 uses fncast with no third-party license, device-count limit, or activation code
+8. **LAN direct access is skipped on OVS hosts**: when the host uses OVS (virtual-machine networking), choosing "Enable LAN direct access" in the wizard has no effect - the container stays on NAT and only the WAN / port-mapped path remains. Today this is only recorded in the install log; the panel does not warn you. See "LAN Direct Access & OVS"
+9. **AOSP 11 may show no video**: the AOSP 11 image exposes only `OMX.redroid.h264.encoder` and ships no H.264 software encoder; if the hardware encoder instance cannot be created there is no usable encoder and casting never produces a first frame. 4.0.0 reports "no usable encoder" explicitly and writes `var/encoder.status`, but it cannot conjure an encoder - use AOSP 12 / 13 / 14 / 15, or a machine where hardware encoding works
+10. **Encoder selection is probed at runtime on AOSP 12+**: 4.0.0 reads the container's actual `media_codecs.xml` and tries redroid -> google -> c2 instead of hard-coding `OMX.google.h264.encoder`; it falls through the candidates and only fails when all of them fail
+11. **ARM (aarch64) has hardware encoding but no hardware decoding**: the package ships an arm64 hardware-encoding artifact (`daemon-arm64`), so ARM devices can use hardware encoding; there is no arm64 hardware-decoding artifact (the decoder relies on x86-only instructions), so video decoding on ARM stays software-only and low frame rates there are expected
+12. **AOSP 16 requires host kernel ashmem**: without ashmem the container cannot boot (zygote crash); unrelated to the image or GMS
+13. **File Center permissions**: as of 4.0.0 file operations run as shell with the `sdcard_rw` (1028) / `inet` (3003) groups and fall back to root on failure; the terminal `/api/exec` still runs as 2000:2000
 
 ---
 
@@ -1625,7 +1702,7 @@ The following are expressly excluded from the project's Apache-2.0 grant:
 
 ### Third-party Components
 
-1. **redroid and Android container**: redroid is primarily Apache-2.0; redroid-modules and Linux-kernel code are governed by GPL-2.0 or the applicable upstream license. AOSP modules use Apache-2.0, BSD, GPL, LGPL, and other licenses.
+1. **redroid and redroid container**: redroid is primarily Apache-2.0; redroid-modules and Linux-kernel code are governed by GPL-2.0 or the applicable upstream license. AOSP modules use Apache-2.0, BSD, GPL, LGPL, and other licenses.
 2. **scrcpy**: Apache-2.0. Redistribution must retain copyright, license, NOTICE where applicable, and modification notices.
 3. **Pion WebRTC, Go, and Go modules**: MIT, BSD, Apache-2.0, and other permissive licenses. Closed binary distribution does not waive notice and attribution duties.
 4. **redroid-hwenc, AOSP Codec2 libraries, and FFmpeg interfaces**: each remains under its own license. If the actual FFmpeg build enables GPL components, the corresponding GPL obligations apply.
@@ -1668,11 +1745,13 @@ The following are expressly excluded from the project's Apache-2.0 grant:
 1. redroid container project: https://github.com/remote-android/redroid-doc
 2. scrcpy project: https://github.com/Genymobile/scrcpy
 3. Pion WebRTC: https://github.com/pion/webrtc
-4. Android Emulator (China) Official Website: https://www.lin1740.de5.net/
+4. YunXia Official Website: https://www.lin1740.de5.net/
 
 ### Acknowledgements
 
-- [redroid project] — Android in Docker
+We deeply respect every open-source author: this project uses their work under each component's own license and shows author credits and license information in the app ("About & Feedback → Open Source Licenses"), the bundled license files, and the project pages. If any rights holder disagrees with how attribution, license marking or usage is presented, please contact us through the channels at the end of this README; we will verify and adjust or stop the relevant use promptly.
+
+- [redroid project] — AOSP in Docker
 - [scrcpy] — low-latency screen capture and control
 - [Pion] — WebRTC transport in Go
 - [fncast] — screen service of this project
