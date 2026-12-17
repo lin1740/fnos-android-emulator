@@ -30,13 +30,13 @@ Based on an redroid container (redroid) + host-side fncast casting service, adap
 
 ## What's new in 4.0.0
 
-> 4.0.0 is the largest update since 3.9.9; the App Center changelog has been compressed to **28 items** with key details kept and core upgrades highlighted.
+> 4.0.0 is the largest update since 3.9.9; the App Center changelog has been compressed to **28 items** with key details and major upgrades highlighted.
 
-1. **[Core]** AOSP 11-16 image selection, automatically matched to the amd64/arm64 redroid image; AOSP 12 by default and the chosen version is kept on upgrade.
-2. **[Core]** WebRTC and WebSocket dual casting modes, continuously tuned for faster connections, responsive swipes and smoother video, with H.264/H.265 fallback and real frame-rate readout.
-3. **[Core]** Rebuilt audio path: container AAC is transcoded to Opus on the host, so both WebRTC and WebSocket have sound; fixes silent audio, startup noise, leftover capture processes and AOSP 16 silence.
-4. **[Core]** First boot is already Simplified Chinese, Asia/Shanghai and 24-hour time; Bluetooth is turned off and disabled automatically to save resources while connecting and casting.
-5. **[Core]** New UI: Devices and Apps are merged into "Devices & Features", Settings and About & Feedback are regrouped, the sidebar collapses, and the layout adapts to desktop and mobile.
+1. AOSP 11-16 image selection, automatically matched to the amd64/arm64 redroid image; AOSP 12 by default and the chosen version is kept on upgrade.
+2. WebRTC and WebSocket dual casting modes, continuously tuned for faster connections, responsive swipes and smoother video, with H.264/H.265 fallback and real frame-rate readout.
+3. Rebuilt audio path: container AAC is transcoded to Opus on the host, so both WebRTC and WebSocket have sound; fixes silent audio, startup noise, leftover capture processes and AOSP 16 silence.
+4. First boot is already Simplified Chinese, Asia/Shanghai and 24-hour time; Bluetooth is turned off and disabled automatically to save resources while connecting and casting.
+5. New UI: Devices and Apps are merged into "Devices & Features", Settings and About & Feedback are regrouped, the sidebar collapses, and the layout adapts to desktop and mobile.
 6. Video and audio codecs are probed from the container capabilities: video lists H.264/H.265/AV1 and audio lists Opus/AAC/FLAC/RAW, with clear reasons for unsupported options.
 7. Encoding follows the actual device and driver capabilities: hardware encoding first with software fallback, amd64/arm64 hardware encoding supported, automatic fallback when unavailable and automatic disabling on crash loops.
 8. Frame-rate settings redesigned: the target is tied to the virtual display refresh rate, with one-click container rebuild to apply; device details distinguish configured, measured and browser decode modes.
