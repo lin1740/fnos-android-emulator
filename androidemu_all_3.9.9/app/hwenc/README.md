@@ -32,6 +32,23 @@ using the exact VA-API pipeline already proven in `tier2-vaapi-encode`/`tier3-dm
 Android-side Codec2 component becomes a thin IPC client instead of needing any VA-API/Mesa code
 of its own.
 
+## Opt-in workaround for striped H.264 output on Intel DG1
+
+On an Intel DG1 (`8086:4908`) with fnOS and the `iHD` VA-API driver, the
+daemon selected `Y_TILED` from the host's advertised modifiers and produced
+pink stripes in the Redroid stream. Importing the same RGBA buffers as
+`LINEAR` produced clean frames on that setup. The host's supported modifier
+list does not identify the layout of a particular guest DMA-BUF.
+
+With a rebuilt daemon, write `1` to
+`/var/apps/androidemu/var/hwenc.force-linear-rgba-import` and restart the
+app so it starts a new encoder daemon. Standalone daemon launches can set
+`ANDROID_EMU_FORCE_LINEAR_RGBA_IMPORT=1`. The override changes only
+`Y_TILED` on the single-plane `ABGR8888` PRIME2 encode input. Only enable it
+for a setup whose incoming buffers are known to be linear. DG1 alone does
+not identify the buffer layout. Remove the file and restart the app to
+restore the default behavior.
+
 ## Protocol (`protocol.h`)
 
 `AF_UNIX`/`SOCK_STREAM`. One connection = one request/response (still true for both commands —

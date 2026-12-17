@@ -475,7 +475,12 @@ daemon_start() {
         ### 但降权后的进程仍打不开 /dev/dri/renderD*。
         _launcher=(setsid -f "$_sp" --reuid "$_uid" --regid "$_gid" --init-groups env)
     fi
+    local _force_linear=0
+    if [ "$(cat "$VAR_DIR/hwenc.force-linear-rgba-import" 2>/dev/null)" = "1" ]; then
+        _force_linear=1
+    fi
     "${_launcher[@]}" \
+        ANDROID_EMU_FORCE_LINEAR_RGBA_IMPORT="$_force_linear" \
         REDROID_FORGE_VAAPI_SOCKET="$SHARED/socket" \
         ${_drv:+LIBVA_DRIVER_NAME=$_drv} \
         $_extra_env \
