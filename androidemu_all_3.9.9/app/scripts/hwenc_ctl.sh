@@ -68,6 +68,24 @@ log() {
 
 dex() { docker exec "$CT" sh -c "$1" 2>/dev/null; }
 
+# Read the created container's GPU argument rather than a pending Compose config.
+container_drm_node() {
+    local arg node=""
+    while IFS= read -r arg; do
+        case "$arg" in
+            androidboot.redroid_gpu_node=*) node=${arg#*=} ;;
+        esac
+    done < <(docker inspect -f '{{range .Config.Cmd}}{{println .}}{{end}}' "$CT" 2>/dev/null)
+    if [[ "$node" =~ ^/dev/dri/(renderD|card)[0-9]+$ ]]; then
+        printf '%s\n' "$node"
+    else
+        printf '%s\n' "${REDROID_FORGE_DRM_NODE:-/dev/dri/renderD128}"
+    fi
+}
+
+DRM_NODE=$(container_drm_node)
+probe_vaapi() { vainfo --display drm --device "$DRM_NODE"; }
+
 ### 3.9.9-r12：按实际运行的二进制名查 daemon（daemon / daemon-hwdec）。
 ### 旧代码写死 pgrep -x daemon，开硬解后进程名是 daemon-hwdec，会漏判并误报
 ### 「daemon 启动失败」→ 整个 enable 被回退，硬解链路起不来。
@@ -101,7 +119,7 @@ decode_enabled() {
 ### 返回 iHD / radeonsi / radeonsi-legacy / nvidia / unknown
 va_driver_name() {
     local _v
-    _v=$(vainfo 2>/dev/null | grep -m1 -i 'Driver version' | tr 'A-Z' 'a-z')
+    _v=$(probe_vaapi 2>/dev/null | grep -m1 -i 'Driver version' | tr 'A-Z' 'a-z')
     case "$_v" in
         *nvidia*)                    echo nvidia; return 0 ;;
         *intel*|*ihd*|*i965*)        echo iHD; return 0 ;;
@@ -144,7 +162,7 @@ detect_decode() {
     [ -x "$DAEMON_HWDEC" ] || { _WHY="缺少 daemon-hwdec 二进制"; return 1; }
     command -v vainfo >/dev/null 2>&1 || { _WHY="宿主缺少 vainfo"; return 1; }
     local _va
-    _va=$(vainfo 2>/dev/null) || { _WHY="包用户无法运行 vainfo（检查 video/render 组）"; return 1; }
+    _va=$(probe_vaapi 2>/dev/null) || { _WHY="包用户无法运行 vainfo（检查 video/render 组）"; return 1; }
     echo "$_va" | grep -qE 'VAEntrypoint(VLD|EncSlice|EncPicture|EncSliceLP)' \
         || { _WHY="VA-API 未报告任何解码入口"; return 1; }
     return 0
@@ -189,7 +207,8 @@ detect() {
         return 1
     fi
 
-    if ! vainfo >/dev/null 2>&1; then
+    local _va
+    if ! _va=$(probe_vaapi 2>/dev/null); then
         _WHY="vainfo 执行失败，VA-API 不可用"
         ### 3.9.9-r12：最常见的原因是包用户不在 video/render 组，打不开
         ### /dev/dri/card0(root:video 660) 与 renderD128(root:render 660)。
@@ -203,13 +222,13 @@ detect() {
         return 1
     fi
 
-    if ! vainfo 2>/dev/null | grep -qE 'VAEntrypointEnc(Slice|Picture|SliceLP)'; then
+    if ! grep -qE 'VAEntrypointEnc(Slice|Picture|SliceLP)' <<< "$_va"; then
         _WHY="GPU 无 VA-API 硬件编码入口（只有解码，如 NVIDIA 走 nvidia-vaapi-driver）"
         return 1
     fi
 
-    _GPU=$(vainfo 2>/dev/null | grep -m1 -i 'Driver version' | sed 's/.*driver: //' | cut -c1-90)
-    _ENC=$(vainfo 2>/dev/null | grep -cE 'EncSlice')
+    _GPU=$(grep -m1 -i 'Driver version' <<< "$_va" | sed 's/.*driver: //' | cut -c1-90)
+    _ENC=$(grep -cE 'EncSlice' <<< "$_va")
 
     ### AMD 传统 radeon 内核驱动（GCN 1.0/2.0 老卡）。
     ### 注意：redroid 自带的 OMX-VAAPI 链路在这类机器上会黑屏（3.9.2 已回滚），
@@ -477,6 +496,7 @@ daemon_start() {
     fi
     "${_launcher[@]}" \
         REDROID_FORGE_VAAPI_SOCKET="$SHARED/socket" \
+        REDROID_FORGE_DRM_NODE="$DRM_NODE" \
         ${_drv:+LIBVA_DRIVER_NAME=$_drv} \
         $_extra_env \
         "$_run_daemon" >> "$_dlog" 2>&1 < /dev/null 7>&-
