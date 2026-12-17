@@ -2,7 +2,7 @@
 
 **中文** | [English](README.en.md)
 
-![version](https://img.shields.io/badge/version-v4.0.0-blue) ![arch](https://img.shields.io/badge/arch-x86__64%20%7C%20arm64-orange) ![image](https://img.shields.io/badge/image-~2GB-green) ![stars](https://img.shields.io/github/stars/lin1740/fnos-android-emulator) ![last-commit](https://img.shields.io/github/last-commit/lin1740/fnos-android-emulator) ![license](https://img.shields.io/github/license/lin1740/fnos-android-emulator)
+![version](https://img.shields.io/badge/version-v4.0.1-blue) ![arch](https://img.shields.io/badge/arch-x86__64%20%7C%20arm64-orange) ![image](https://img.shields.io/badge/image-~2GB-green) ![stars](https://img.shields.io/github/stars/lin1740/fnos-android-emulator) ![last-commit](https://img.shields.io/github/last-commit/lin1740/fnos-android-emulator) ![license](https://img.shields.io/github/license/lin1740/fnos-android-emulator)
 
 📚 **使用手册与常见问题**：见本文档下方各章节
 
@@ -16,7 +16,7 @@
 ## 目录
 
 - [功能特性](#功能特性)
-- [4.0.0 更新内容](#400-更新内容)
+- [4.0.1 更新内容](#401-更新内容)
 - [安装要求](#安装要求)
 - [端口说明](#端口说明)
 - [安装方法](#安装方法)
@@ -77,9 +77,9 @@
 - 默认简体中文 + 中国时区；网络连通性检测已国内化（避免"无网络"误判）
 - 局域网直连可选（安装向导开启后容器获得局域网 IP，飞牛 APP 等可自动发现 NAS；外网访问不受影响）。**宿主开启 OVS（虚拟机网络）时该选项会被自动跳过，只保留外网通道**，详见「局域网直连与 OVS 说明」
 
-## 4.0.0 更新内容
+## 4.0.1 更新内容
 
-> 4.0.0 是自 3.9.9 以来最大的一次更新；应用中心「更新内容」已压缩为 **28 条**，保留关键信息并突出重点升级。
+> 4.0.0 是自 3.9.9 以来最大的一次更新，4.0.1 修复安装失败提示；应用中心「更新内容」已压缩为 **29 条**，保留关键信息并突出重点升级。
 
 1. **支持 AOSP 11～16 系统镜像选择，按 amd64／arm64 自动匹配 redroid 镜像；默认 AOSP 12，升级保留已选版本。**
 2. **新增 WebRTC／WebSocket 双投屏协议并持续优化：连接更快、滑动跟手、画面更流畅，支持 H.264／H.265 自动回退与真实帧率显示。**
@@ -109,6 +109,7 @@
 26. 修复投屏控制细节：点击偏移、控制通道阻塞与堆积、滑动不跟手、分辨率变化后画面不同步、动画结束残影等问题。
 27. 修复音频与媒体异常：多次重启后采集进程抢占、AOSP 11 仅 AAC 无声、AOSP 16 音频服务崩溃拖垮画面、音量与静音时机。
 28. 其他修复：硬件编码长时间运行内存增长与多路冻结、旧组件冲突、日志重复刷屏、WebSocket／WebRTC 统计不准等。
+29. 修复安装向导填写控制台密码不符合规则或应用数据目录异常时只提示「执行脚本出错且原因未知」的问题：现在会明确提示具体原因，并修复安装回调无法写日志时的异常退出。
 
 > 2026-12-17 收尾：首启说明、应用简介与「关于云匣」保留刻意保留的「原安卓模拟器（国内版）」表述；WebRTC 接收端抖动缓冲保持 30ms；登录页精简为账号框、密码框与登录按钮，不再显示本机账号提示。
 
