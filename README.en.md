@@ -2,7 +2,7 @@
 
 [中文](README.md) | **English**
 
-![version](https://img.shields.io/badge/version-v4.0.0-blue) ![arch](https://img.shields.io/badge/arch-x86__64%20%7C%20arm64-orange) ![image](https://img.shields.io/badge/image-~2GB-green) ![stars](https://img.shields.io/github/stars/lin1740/fnos-android-emulator) ![last-commit](https://img.shields.io/github/last-commit/lin1740/fnos-android-emulator) ![license](https://img.shields.io/github/license/lin1740/fnos-android-emulator)
+![version](https://img.shields.io/badge/version-v4.0.1-blue) ![arch](https://img.shields.io/badge/arch-x86__64%20%7C%20arm64-orange) ![image](https://img.shields.io/badge/image-~2GB-green) ![stars](https://img.shields.io/github/stars/lin1740/fnos-android-emulator) ![last-commit](https://img.shields.io/github/last-commit/lin1740/fnos-android-emulator) ![license](https://img.shields.io/github/license/lin1740/fnos-android-emulator)
 
 📚 **User Manual & FAQ**: See sections below
 
@@ -28,9 +28,9 @@ Based on an redroid container (redroid) + host-side fncast casting service, adap
 
 ---
 
-## What's new in 4.0.0
+## What's new in 4.0.1
 
-> 4.0.0 is the largest update since 3.9.9; the App Center changelog has been compressed to **28 items** with key details and major upgrades highlighted.
+> 4.0.0 is the largest update since 3.9.9 and 4.0.1 fixes the install failure message; the App Center changelog has been compressed to **29 items** with key details and major upgrades highlighted.
 
 1. AOSP 11-16 image selection, automatically matched to the amd64/arm64 redroid image; AOSP 12 by default and the chosen version is kept on upgrade.
 2. WebRTC and WebSocket dual casting modes, continuously tuned for faster connections, responsive swipes and smoother video, with H.264/H.265 fallback and real frame-rate readout.
@@ -60,6 +60,7 @@ Based on an redroid container (redroid) + host-side fncast casting service, adap
 26. Casting control fixes: touch coordinate offset, blocked or queued control channel, unresponsive swipes, resolution-change desync and trailing frame after animations.
 27. Audio and media fixes: capture-process contention after repeated restarts, AOSP 11 AAC-only silence, AOSP 16 audio crash affecting video, and volume/mute timing.
 28. Other fixes: long-running hardware-encoder memory growth and multi-stream freezes, legacy component conflicts, repeated log spam and inaccurate WebSocket/WebRTC counters.
+29. Fixed the installer showing only "script execution failed with an unknown reason" when the console password does not meet the rules or the app data directory is abnormal: it now shows the exact reason, and install callback no longer exits abnormally when its log directory is not writable.
 
 > 2026-12-17 final polish: the first-run notice, app description and "About Yunxia" keep the deliberately retained "原安卓模拟器（国内版）" wording; the WebRTC receiver jitter buffer stays at 30ms; the login page is simplified to the account field, password field and login button with no local-account hint.
 
@@ -68,7 +69,7 @@ Based on an redroid container (redroid) + host-side fncast casting service, adap
 ## Table of Contents
 
 - [Features](#features)
-- [What's new in 4.0.0](#whats-new-in-400)
+- [What's new in 4.0.1](#whats-new-in-401)
 - [Installation Requirements](#installation-requirements)
 - [Port Reference](#port-reference)
 - [Installation Methods](#installation-methods)
