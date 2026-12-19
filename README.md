@@ -179,9 +179,16 @@ redroid 容器与画面服务容器的 CPU / 内存上限不是固定值，安�
 
 ### 方法二：手动安装 fpk
 
-1. 下载最新版 `yunxia_all_4.0.3.fpk`（见 [GitHub Releases](https://github.com/lin1740/fnos-android-emulator/releases/latest)）
-2. 在飞牛应用中心选择「手动安装」，上传 fpk 文件
-3. 等待安装和镜像拉取完成
+**第一步：获取安装包（以下渠道任选其一）**
+
+1. **加入交流内测群（获取最新内测安装包）**：进入交流、反馈和内测体验 QQ 群 https://qm.qq.com/q/DF7nsBatFu ，群内获取最新内测安装包，优先体验新功能和最新修复
+2. **官网下载公测版**：访问官方网站 https://www.lin1740.de5.net/ 下载公测版安装包
+3. **GitHub Releases 发行版**：在 [GitHub Releases](https://github.com/lin1740/fnos-android-emulator/releases/latest) 下载最新发行版 fpk（文件名形如 `yunxia_all_4.0.3.fpk`）
+
+**第二步：安装**
+
+1. 在飞牛应用中心选择「手动安装」，上传下载好的 fpk 文件
+2. 等待安装和镜像拉取完成
 
 ### 镜像加速（多源自动回退）
 
