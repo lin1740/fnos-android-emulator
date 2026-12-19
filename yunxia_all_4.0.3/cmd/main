@@ -1,0 +1,1339 @@
+#!/usr/bin/env python3
+"""
+yunxia 3.9.2 主启动脚本
+- start: 启动网关服务 + 统一守护进程 + supervisor监控 + 后台拉取镜像
+- stop: 停止容器
+- status: 检查容器状态
+"""
+import os
+import re
+import sys
+import time
+import subprocess
+import signal
+import shutil
+import socket
+# 3.9.4：heal_tree_perm() 里用了 pwd.getpwnam 但没有导入（该函数原先只在局部导入过），
+# 导致 `main start` 执行到第 339 行必抛 NameError: name 'pwd' is not defined，
+# 整个启动流程中断、网关与守护都起不来。这里补全全局导入。
+import pwd
+
+# 3.9.9-r2：飞牛看护/回调的 PATH 常不含 /usr/sbin，而 runuser 在 /usr/sbin/runuser。
+# 下面 shutil.which("runuser") 若找不到，会把后台任务回退成 高权限常驻。
+if "/usr/sbin" not in os.environ.get("PATH", ""):
+    os.environ["PATH"] = os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin") + ":/usr/sbin:/sbin"
+
+APP_DEST = os.environ.get("TRIM_APPDEST", "/var/apps/yunxia/target")
+VAR_DIR = os.environ.get("TRIM_PKGVAR", "/var/apps/yunxia/var")
+# 2026-12-15：手工执行 `main start`（或从 cron/SSH 拉起）时平台不一定注入 TRIM_*，
+# 以前会退回默认目录，于是采集进程指着空的 /var/apps/yunxia/var 启动，画面起不来
+# 又找不到原因。这里按飞牛实际布局自动纠正：应用在 @appcenter，数据在 @appdata。
+if "/var/apps/yunxia/target" == APP_DEST and not os.path.isdir(os.path.join(APP_DEST, "server")):
+    if os.path.isdir("/vol1/@appcenter/yunxia/server"):
+        APP_DEST = "/vol1/@appcenter/yunxia"
+if VAR_DIR == "/var/apps/yunxia/var" and not os.path.isfile(os.path.join(VAR_DIR, "users.json")):
+    if os.path.isfile("/vol1/@appdata/yunxia/users.json") or os.path.isdir("/vol1/@appdata/yunxia"):
+        VAR_DIR = "/vol1/@appdata/yunxia"
+COMPOSE = os.path.join(APP_DEST, "docker", "docker-compose.yaml")
+DAEMON_SH = os.path.join(APP_DEST, "scripts", "yunxia_daemon.sh")
+SUPERVISOR_SH = os.path.join(APP_DEST, "scripts", "supervisor.sh")
+DAEMON_PID = os.path.join(VAR_DIR, "audio_watchdog.pid")
+SUPERVISOR_PID = os.path.join(VAR_DIR, "supervisor.pid")
+
+os.makedirs(VAR_DIR, exist_ok=True)
+
+def log(msg):
+    try:
+        with open(os.path.join(VAR_DIR, "main.log"), "a") as f:
+            f.write("[%s] %s\n" % (time.strftime("%F %T"), msg))
+    except Exception:
+        pass
+
+def run(cmd, timeout=60):
+    try:
+        return subprocess.run(cmd, shell=True, capture_output=True, timeout=timeout)
+    except Exception as e:
+        log("命令执行异常：%s -> %r" % (cmd, e))
+        return None
+
+def gw_binary():
+    """网关与投屏共用二进制，使用网关启动壳进入独立的 Unix Socket 服务。"""
+    import platform
+    arch = platform.machine().lower()
+    name = "gateway_arm64" if arch in ("aarch64", "arm64") else "gateway_amd64"
+    p = os.path.join(APP_DEST, "server", name)
+    if os.path.exists(p) and os.access(p, os.X_OK):
+        return p
+    return ""
+
+
+def _pkg_user_name():
+    return os.environ.get("TRIM_RUN_USERNAME", "docker-yunxia")
+
+
+def _spawn_as_pkg(args, cwd=None, timeout=None):
+    """以降权方式拉起宿主进程。
+    ### 3.9.9-r26：飞牛调用 cmd/main 时会用系统身份（main.log 属主是 root）。
+    ### 从这里拉起的网关/看护若不降权，就会变成两个宿主 root 常驻进程 ——
+    ### 直接违反本应用的运行级别约定，审核也过不去。所以 euid==0 时一律走 runuser。
+    ### runuser 在 /usr/sbin，飞牛回调的 PATH 常常不含它，这里显式找绝对路径。
+    """
+    _u = _pkg_user_name()
+    if os.geteuid() == 0:
+        _ru = shutil.which("runuser") or "/usr/sbin/runuser"
+        if os.path.exists(_ru):
+            return subprocess.Popen([_ru, "-u", _u, "--"] + args,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                    cwd=cwd, start_new_session=True)
+        log("警告：未找到 runuser，拒绝以系统身份常驻启动 %s" % args[0])
+        return None
+    return subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            cwd=cwd, start_new_session=True)
+
+
+def _spawn_backend(args, cwd=None):
+    """后端看护（boot_guard）启动。
+    ### 3.9.9-r28：官方口径「前台进程不要 root，后端可酌情允许 root」。
+    ### 3.9.9-r41：**改成优先降权到包用户**。2026-11-17 实测：飞牛轮询 cmd/main status
+    ### 的身份是 root，而 status 是唯一能补起看护的入口 —— 于是 boot_guard 被起成了
+    ### 宿主 root 常驻进程，pid/log/锁 全变成 root 所有；下一次以包用户运行的流程
+    ### 又写不进这些文件，看护重新静默失效（这正是「刚启用好好的、过一会儿又坏」的循环）。
+    ### 包用户本就在 docker 组：起停容器、docker exec、docker top 都够用；
+    ### 容器内需要 uid 0 的操作用 docker exec -u 0 完成，宿主侧不需要 root。
+    ### 仅在拿不到 runuser、无法降权时，才退回以当前身份运行（保证看护不会起不来）。
+    """
+    ### 3.9.9-r45：**优先 setpriv**。runuser 是 fork+waitpid 实现，降权后的看护是它的
+    ### 子进程，它自己以 root 常驻在宿主进程表里（实测一台机上同时有 3 个这样的父进程），
+    ### 审核看到的就是「宿主留 root 常驻」。setpriv 直接 exec，不留父进程。
+    _u = _g = None
+    try:
+        _pw = pwd.getpwnam(_pkg_user_name())
+        _u, _g = _pw.pw_uid, _pw.pw_gid
+    except Exception:
+        pass
+    _sp = shutil.which("setpriv") if os.geteuid() == 0 else None
+    if _sp and _u is not None and _g is not None:
+        _cmd = [_sp, "--reuid=%d" % _u, "--regid=%d" % _g, "--init-groups", "--"] + list(args)
+    else:
+        _ru = None
+        if os.geteuid() == 0:
+            _ru = shutil.which("runuser") or "/usr/sbin/runuser"
+            if not os.path.exists(_ru):
+                _ru = None
+        _cmd = ([_ru, "-u", _pkg_user_name(), "--"] if _ru else []) + list(args)
+    return subprocess.Popen(_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            cwd=cwd, start_new_session=True)
+
+
+def _start_guard_service():
+    """3.9.9-r34：**故意不实现** —— 官方明确禁止应用写宿主 systemd / 开机项。
+    保留函数名只为兼容旧调用点：恒返回 False，调用方回落到 _spawn_backend
+    （看护作为应用自己的子进程运行，随应用停止而停止，宿主不留任何开机项）。
+    """
+    return False
+
+
+def _gateway_alive():
+    # 管理端口与桌面入口分别监听。即使上游还在开机，网关也能响应
+    # 本地探活请求（未携带会话，预期返回 401）。
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(1.0)
+            client.connect(os.path.join(APP_DEST, "app.sock"))
+            client.sendall(b"GET /api/status HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            with client.makefile("rb") as response:
+                status = response.readline(256).split()
+        return len(status) >= 2 and status[0].startswith(b"HTTP/") and status[1] == b"401"
+    except OSError:
+        return False
+
+
+def _image_pulling():
+    """后台是否正在拉取镜像（start_pull_bg 在跑）。
+    ### 3.9.9-r29：全新安装到容器建出来之间有一段正常空窗 —— 要下约 2GB 镜像。
+    ### 旧逻辑此时 status 直接返回 3，飞牛立刻显示「已停止 / docker 不可用」，
+    ### 群友 2026-11-16 反馈的「重新安装后 Docker 不可用、AOSP-Emu 无法启动」
+    ### 正是撞在这个窗口里。只要拉取进程还活着、且没超过 40 分钟，就算「准备中」。
+    """
+    pid_file = os.path.join(VAR_DIR, "pull.pid")
+    try:
+        with open(pid_file) as f:
+            pid = int((f.read().strip() or "0"))
+    except Exception:
+        return False
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except Exception:
+        return False
+    try:
+        age = time.time() - os.path.getmtime(pid_file)
+    except Exception:
+        age = 0
+    return age < 2400
+
+
+def _proc_argv(pid):
+    try:
+        with open("/proc/%s/cmdline" % str(pid).strip(), "rb") as f:
+            return f.read().split(b"\0")
+    except Exception:
+        return []
+
+
+def _boot_id():
+    try:
+        with open("/proc/sys/kernel/random/boot_id") as f:
+            return f.read().strip()
+    except Exception:
+        return ""
+
+
+def _user_stopped_flag():
+    """与 boot_guard 的 .user_stopped 完全同一套语义：文件内容 = 停用时的 boot_id。
+    · 同一次开机内存在 → 用户主动停用，谁都不许把容器拉回来；
+    · 重启后 boot_id 变化 → 标记过期，清掉并恢复正常自愈。
+    """
+    _p = os.path.join(VAR_DIR, ".user_stopped")
+    ### 3.9.9-r50：持久停用标记优先。用户停用后即使重启（boot_id 变了）也不许自愈，
+    ### 只有 start()（用户点启用）会删掉 .app_disabled。否则「停用 + 重启」会被
+    ### 开机自启反过来拉起，等于用户关不掉。
+    if os.path.exists(os.path.join(VAR_DIR, ".app_disabled")):
+        return True
+    try:
+        _saved = open(_p).read().strip()
+    except Exception:
+        return False
+    _cur = _boot_id()
+    if _saved and _cur and _saved != _cur:
+        try:
+            os.remove(_p)
+        except OSError:
+            pass
+        log("状态检查：停用标记已过期（期间重启过）→ 清除，恢复自愈")
+        return False
+    return True
+
+
+def _selfheal_down():
+    """容器没在运行时的后台自愈（120 秒防抖，绝不在 status 里阻塞）。
+    ### 3.9.9-r41：为什么需要 —— 飞牛点「启用」只做 compose start、不调 cmd/main start，
+    ### NAS 重启后如果 docker 没按 restart 策略把容器带起来（镜像被清 / 上次 up 失败 /
+    ### 容器被删），应用中心就一直显示未运行，用户只能自己去点或敲命令。
+    ### 这里把「容器该在但不在」的三种情况分开处理，且**尊重用户停用**：
+    ###   ① 有 .user_stopped（本轮 boot_id）→ 调用方已判掉，不会走到这里；
+    ###   ② 容器还在（exited/created）→ compose start 重新拉起；
+    ###   ③ 容器已不存在 → 后台 start_pull_bg（缺镜像先拉再创建）。
+    ### 返回值语义不动：status 仍然按容器实际状态返回，飞牛状态机不受影响。
+    """
+    _stamp = os.path.join(VAR_DIR, ".down_heal_at")
+    try:
+        _last = int((open(_stamp).read().strip() or "0"))
+    except Exception:
+        _last = 0
+    if time.time() - _last < 120:
+        return
+    try:
+        open(_stamp, "w").write(str(int(time.time())))
+    except Exception:
+        pass
+    _r = run("docker ps -a --filter name=yunxia-redroid --format '{{.Names}}'", timeout=10)
+    ### 2026-12-17：docker ps 超时/失败时绝不能当成「容器不存在」——此前 GMS 拉取
+    ### 让 dockerd 变慢，status 误判后重新拉起 start_pull_bg，把正在运行的容器强杀掉重建。
+    if _r is None or _r.returncode != 0:
+        log("状态检查：docker 命令超时/暂不可用，无法确认容器状态 → 跳过自愈（避免误删运行中容器）")
+        return
+    _exists = bool((_r.stdout or b"").strip())
+    if _exists:
+        log("状态检查：容器已存在但未运行 → 后台 compose start")
+        _ok = False
+        if os.path.exists(COMPOSE):
+            try:
+                subprocess.Popen(["docker", "compose", "-p", "yunxia", "-f", COMPOSE, "start"],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 start_new_session=True)
+                _ok = True
+            except Exception as e:
+                log("compose start 失败，改按容器名启动：%r" % (e,))
+        if not _ok:
+            try:
+                subprocess.Popen(["docker", "start", "yunxia-redroid"],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 start_new_session=True)
+            except Exception as e:
+                log("按容器名启动也失败：%r" % (e,))
+    else:
+        log("状态检查：容器不存在（镜像缺失/被清理）→ 后台拉取镜像并创建")
+        _pull = os.path.join(APP_DEST, "scripts", "start_pull_bg.sh")
+        if os.path.exists(_pull):
+            try:
+                subprocess.Popen(["bash", _pull], stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, cwd=APP_DEST, start_new_session=True)
+            except Exception as e:
+                log("后台拉取启动失败：%r" % (e,))
+
+
+def _boot_guard_pids():
+    """返回 [(pid, uid)] —— 所有真正的看护巡检进程。
+    ### 3.9.9-r41：用 /proc 的 argv 精确比对，不用 ps|grep（grep 模式串会出现在
+    ### 执行 ps 的那条命令行里，判活容易假阳性）。argv 形状固定：
+    ###   bash <APP>/scripts/boot_guard.sh supervise
+    """
+    _out = []
+    try:
+        for _d in os.listdir("/proc"):
+            if not _d.isdigit():
+                continue
+            _a = _proc_argv(_d)
+            if not (len(_a) >= 3 and _a[1].endswith(b"/scripts/boot_guard.sh") and _a[2] == b"supervise"):
+                continue
+            try:
+                _uid = os.stat("/proc/" + _d).st_uid
+            except OSError:
+                continue
+            _out.append((int(_d), _uid))
+    except OSError:
+        pass
+    return _out
+
+
+def _boot_guard_alive():
+    return bool(_boot_guard_pids())
+
+
+def _ensure_boot_guard_quiet():
+    """看护缺失就补起（独立 30 秒防抖，绝不改 status 返回值）。
+    ### 3.9.9-r41：2026-11-17 实测定位 —— 飞牛点「启用」只做 compose start：
+    ### 容器 created 仍是 20:07，StartedAt 变成 20:55；main.log 里一条 start 记录都没有。
+    ### 也就是「启用」根本不调 cmd/main start，宿主侧的网关与看护全靠 status 轮询兜底。
+    ### 旧实现把「网关活着」当成整体健康就直接 return，于是网关在、看护永远缺失：
+    ### 卡启动自愈、agent 断线重连、信令端口巡检、临时容器清理全部不生效，
+    ### 用户感觉「刚启用时好、过一会儿又坏」。这里把看护拆成独立判据单独保活。
+    """
+    _pids = _boot_guard_pids()
+    _want = None
+    try:
+        _want = pwd.getpwnam(_pkg_user_name()).pw_uid
+    except Exception:
+        _want = None
+    if _pids:
+        ### 身份纠正：历史版本可能已把看护起成系统身份。以系统身份运行的 status
+        ### 有能力停掉它，停完按降权路径重起（见 _spawn_backend），宿主不再留 root 常驻。
+        _bad = [p for p, u in _pids if u == 0 and _want not in (None, 0) and os.geteuid() == 0]
+        if not _bad:
+            ### 3.9.9-r42：脚本比进程新 → 说明脚本被热更新过（排障/修复），
+            ### 运行中的实例仍是旧代码。这里主动重启一次让新代码生效。
+            ### 只比一次（重启后进程启动时间必然晚于脚本 mtime），不会反复重启。
+            ### 容差 5 秒：避开「部署脚本后立刻 pid 被回收」这类毫秒级时序。
+            try:
+                _bgm = os.path.getmtime(os.path.join(APP_DEST, "scripts", "boot_guard.sh"))
+                _up = float(open("/proc/uptime").read().split()[0])
+                _newer = False
+                for _p, _u in _pids:
+                    try:
+                        with open("/proc/%d/stat" % _p) as _pf:
+                            _fld = _pf.read().split()
+                        _st = float(_fld[21]) / float(os.sysconf("SC_CLK_TCK"))
+                        _started = time.time() - _up + _st
+                    except Exception:
+                        continue
+                    if _bgm > _started + 5:
+                        _newer = True
+                        break
+                if _newer:
+                    for _p, _u in _pids:
+                        try:
+                            os.kill(_p, signal.SIGKILL)
+                        except OSError:
+                            pass
+                    try:
+                        os.remove(os.path.join(VAR_DIR, "boot_guard.pid"))
+                    except OSError:
+                        pass
+                    log("看护脚本已更新 → 重启看护以加载新代码")
+                else:
+                    return
+            except Exception:
+                return
+        else:
+            for _p in _bad:
+                try:
+                    os.kill(_p, signal.SIGKILL)
+                    log("看护以系统身份运行（pid %d）→ 已停止，改以包用户重新补起" % _p)
+                except OSError:
+                    pass
+            try:
+                os.remove(os.path.join(VAR_DIR, "boot_guard.pid"))
+            except OSError:
+                pass
+    _stamp = os.path.join(VAR_DIR, ".bg_heal_at")
+    try:
+        _last = int((open(_stamp).read().strip() or "0"))
+    except Exception:
+        _last = 0
+    if time.time() - _last < 30:
+        return
+    try:
+        open(_stamp, "w").write(str(int(time.time())))
+    except Exception:
+        pass
+    _bg = os.path.join(APP_DEST, "scripts", "boot_guard.sh")
+    if not os.path.exists(_bg):
+        return
+    try:
+        _spawn_backend(["bash", _bg, "start"], cwd=APP_DEST)
+        log("状态检查：容器在运行但看护缺失 → 已补起 boot_guard")
+    except Exception as e:
+        log("状态检查补起看护失败：%r" % (e,))
+
+
+def _net_exists(name):
+    r = run("docker network ls --format '{{.Name}}' | grep -qx '%s' && echo yes" % name, timeout=10)
+    return bool(r and b"yes" in (r.stdout or b""))
+
+
+def _ensure_lan_network():
+    """3.9.9-r47：把被「停用」连带删掉的局域网网络补回来。
+
+    ### 实测 2026-11-18 21:53（这台 NAS，浏览器点启用后连续采样 4 分钟）：
+    ###   · 点「启用」后容器一个都没起来，`docker compose up` 直接报
+    ###     failed to set up container networking: network <id> not found
+    ###   · 原因是飞牛的「停用」会走 compose down，把 macvlan 网络 yunxia_lan 一起删掉；
+    ###     而容器配置里存的是旧的 NetworkID，网络重建后 ID 也变了，旧容器仍然起不来
+    ###     （必须删掉重建）。
+    ###   · 现象就是用户说的「停用再启用后一直转圈 / docker 不可用」，只能靠手工重建网络救。
+    ### 这里每轮 status 检查一次（一次 docker network ls，开销可忽略）：
+    ###   网络缺失 → 用 lan_bridge.sh setup 重建 → 删掉引用旧 NetworkID 的容器，
+    ###   让飞牛随后的 compose start / 我们的自愈能重新创建。
+    ### 容器正在运行时绝不动（避免把正常服务打断）。
+    """
+    if not os.path.exists(os.path.join(VAR_DIR, "lan_bridge.conf")):
+        return False
+    if _net_exists("yunxia_lan"):
+        return False
+    _lb = os.path.join(APP_DEST, "scripts", "lan_bridge.sh")
+    if not os.path.exists(_lb):
+        return False
+    _r = run("docker ps --filter name=yunxia --format '{{.Names}}'", timeout=10)
+    _running = bool(_r and (_r.stdout or b"").strip())
+    log("状态检查：局域网(macvlan)网络缺失（停用时的 compose down 会删掉它）→ 重建")
+    run("TRIM_APPDEST=%s TRIM_PKGVAR=%s bash %s setup" % (APP_DEST, VAR_DIR, _lb), timeout=120)
+    if not _net_exists("yunxia_lan"):
+        ### OVS 网卡或不支持 macvlan 时 setup 会自行跳过（保持 NAT），这里不必再处理
+        log("局域网网络不可用（网卡不支持或为 OVS）→ 保持默认网络，不影响使用")
+        return False
+    if _running:
+        ### 容器还在跑：直接接回新网络，不打断服务（不强杀容器）
+        run("TRIM_APPDEST=%s TRIM_PKGVAR=%s bash %s attach" % (APP_DEST, VAR_DIR, _lb), timeout=60)
+        log("已重建局域网网络并接回运行中的容器")
+        return True
+    ### 容器不在跑：它记的还是旧 NetworkID，必须删掉，否则 compose 起容器仍报 network not found
+    run("docker ps -a --format '{{.Names}}' | grep -E '^yunxia-(android|webrtc)$' "
+        "| xargs -r docker rm -f", timeout=60)
+    log("已重建局域网网络并清掉引用旧网络的容器（下次启动会重新创建）")
+    return True
+
+
+def ensure_gateway_quiet():
+    """**网关缺失时补起网关；看护独立保活**，成功与否都不影响调用方返回值。
+    ### 3.9.9-r26：这是开机后唯一会被飞牛周期性触发的入口（它只轮询 status，不调 start）。
+    ### NAS 重启后 redroid 容器会被 docker 自己拉起来，而网关与 boot_guard 属宿主进程、没人启动，
+    ### 于是 app.sock 变成关机前的僵尸 → 飞牛反代 502 Bad Gateway，等多久都不会好。
+    ### 这里 30 秒防抖，避免 status 被高频调用时反复 spawn。
+    """
+    if not _gateway_alive():
+        _stamp = os.path.join(VAR_DIR, ".gw_heal_at")
+        try:
+            _last = int((open(_stamp).read().strip() or "0"))
+        except Exception:
+            _last = 0
+        if time.time() - _last >= 30:
+            try:
+                open(_stamp, "w").write(str(int(time.time())))
+            except Exception:
+                pass
+            log("状态检查：云匣桌面入口未应答 → 补起 Unix 网关")
+            _run_frontend_gateway("start")
+    ### 3.9.9-r41：网关与看护是两个独立进程，不能因为网关活着就跳过看护
+    _ensure_boot_guard_quiet()
+
+
+def _run_fncast_daemon(action):
+    """4.0.0：投屏服务的启停统一交给 scripts/fncast_daemon.sh。
+    该守护自带 pid/状态文件（fncast.pid、fncast.state）与幂等判断，
+    boot_guard 也是按同一套状态语义（running/started/stopped/exit）配合的，
+    这里直接复用，避免两处各写一套启停逻辑、互相打架。"""
+    sh = os.path.join(APP_DEST, "scripts", "fncast_daemon.sh")
+    if not os.path.exists(sh):
+        log("未找到投屏守护脚本：%s" % sh)
+        return
+    try:
+        _ru = None
+        if os.geteuid() == 0:
+            _ru = shutil.which("runuser") or "/usr/sbin/runuser"
+            if not os.path.exists(_ru):
+                log("警告：未找到 runuser，跳过 %s（不允许以系统身份常驻）" % action)
+                return
+        _cmd = ([_ru, "-u", _pkg_user_name(), "--"] if _ru else []) + ["bash", sh, action]
+        r = subprocess.run(_cmd, capture_output=True, timeout=120,
+                           env={**os.environ, "TRIM_APPDEST": APP_DEST, "TRIM_PKGVAR": VAR_DIR})
+        out = (r.stdout or b"").decode("utf-8", "replace").strip()
+        err = (r.stderr or b"").decode("utf-8", "replace").strip()
+        log("投屏服务 %s：%s%s" % (action, out or "ok", (" ｜ " + err) if err else ""))
+    except Exception as e:
+        log("投屏服务 %s 失败：%r" % (action, e))
+
+
+def _run_frontend_gateway(action):
+    executable = gw_binary()
+    if not executable:
+        log("找不到桌面网关启动器")
+        return
+    args = [executable, action]
+    if os.geteuid() == 0:
+        runuser = shutil.which("runuser")
+        if not runuser:
+            log("无法切换到包用户，跳过桌面网关 " + action)
+            return
+        args = [runuser, "-u", _pkg_user_name(), "--"] + args
+    env = {**os.environ, "TRIM_APPDEST": APP_DEST, "TRIM_PKGVAR": VAR_DIR}
+    try:
+        result = subprocess.run(args, env=env, capture_output=True, timeout=28, text=True)
+        log("桌面网关 %s（退出码 %d）：%s" %
+            (action, result.returncode, (result.stdout + result.stderr).strip()))
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        log("桌面网关 %s 失败：%s" % (action, exc))
+
+
+def start_gateway():
+    if not _gateway_alive():
+        _run_frontend_gateway("start")
+    _run_fncast_daemon("start")
+
+def stop_gateway():
+    _run_frontend_gateway("stop")
+    _run_fncast_daemon("stop")
+
+def is_daemon_running():
+    """检查统一守护进程是否在运行（音频+分辨率）"""
+    try:
+        with open(DAEMON_PID) as f:
+            pid = int(f.read().strip())
+        os.kill(pid, 0)
+        with open("/proc/%d/cmdline" % pid, "rb") as f:
+            if b"yunxia_daemon" not in f.read():
+                return False
+        return True
+    except Exception:
+        pass
+    # 2026-12-06（D23）：pid 文件路径/权限与守护进程不一致时，上面会一直判「没在运行」，
+    #   结果就是每分钟重新拉起一次、守护进程自己又退出，日志被刷屏（ARM 实测）。
+    #   这里补一层 /proc 兜底扫描：只要有 yunxia_daemon 进程在跑就算已在运行。
+    try:
+        for _name in os.listdir("/proc"):
+            if not _name.isdigit():
+                continue
+            try:
+                with open("/proc/%s/cmdline" % _name, "rb") as _f:
+                    _data = _f.read()
+            except Exception:
+                continue
+            if b"yunxia_daemon" in _data and b"yunxia_daemon.sh" not in _data:
+                return True
+    except Exception:
+        pass
+    return False
+
+def start_daemon():
+    """启动统一守护进程（Go版本，架构自适应，幂等）"""
+    if not os.path.exists(DAEMON_SH):
+        log("未找到统一守护进程脚本：%s" % DAEMON_SH)
+        return
+    if is_daemon_running():
+        log("统一守护进程已在运行，跳过")
+        return
+    try:
+        proc = subprocess.Popen(
+            ["bash", DAEMON_SH, "daemon"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            cwd=APP_DEST, start_new_session=True
+        )
+        log("统一守护进程已启动（Go版本，音频+分辨率），PID=%d" % proc.pid)
+    except Exception as e:
+        log("统一守护进程启动失败：%r" % (e,))
+
+def stop_daemon():
+    """停止统一守护进程"""
+    try:
+        if is_daemon_running():
+            with open(DAEMON_PID) as f:
+                pid = int(f.read().strip())
+            os.kill(pid, signal.SIGTERM)
+            log("统一守护进程已停止，PID=%d" % pid)
+    except Exception as e:
+        log("统一守护进程停止失败：%r" % (e,))
+    finally:
+        for pf in [DAEMON_PID, os.path.join(VAR_DIR, "resolution_autoswitch.pid")]:
+            if os.path.exists(pf):
+                try:
+                    os.remove(pf)
+                except Exception:
+                    pass
+
+def is_supervisor_running():
+    """检查supervisor是否在运行"""
+    try:
+        with open(SUPERVISOR_PID) as f:
+            pid = int(f.read().strip())
+        os.kill(pid, 0)
+        with open("/proc/%d/cmdline" % pid, "rb") as f:
+            if b"yunxia_supervisor" not in f.read():
+                return False
+        return True
+    except Exception:
+        return False
+
+def start_supervisor():
+    """3.8.7：启动supervisor统一监控（容器/agent/音频健康检查+自动恢复+HTTP API）"""
+    if not os.path.exists(SUPERVISOR_SH):
+        log("未找到supervisor脚本：%s" % SUPERVISOR_SH)
+        return
+    if is_supervisor_running():
+        log("supervisor已在运行，跳过")
+        return
+    try:
+        proc = subprocess.Popen(
+            ["bash", SUPERVISOR_SH],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            cwd=APP_DEST, start_new_session=True,
+            env={**os.environ, "TRIM_APPDEST": APP_DEST, "TRIM_PKGVAR": VAR_DIR}
+        )
+        with open(SUPERVISOR_PID, "w") as f:
+            f.write(str(proc.pid))
+        log("supervisor统一监控已启动，PID=%d" % proc.pid)
+    except Exception as e:
+        log("supervisor启动失败：%r" % (e,))
+
+def stop_supervisor():
+    """停止supervisor"""
+    try:
+        if is_supervisor_running():
+            with open(SUPERVISOR_PID) as f:
+                pid = int(f.read().strip())
+            os.kill(pid, signal.SIGTERM)
+            log("supervisor已停止，PID=%d" % pid)
+    except Exception as e:
+        log("supervisor停止失败：%r" % (e,))
+    finally:
+        if os.path.exists(SUPERVISOR_PID):
+            try:
+                os.remove(SUPERVISOR_PID)
+            except Exception:
+                pass
+
+def _selfheal_compose():
+    """3.9.1：compose 启动前自愈。
+    动态注入的挂载（props / armlibs 等）或设备节点（/dev/binder、/dev/net/tun）
+    在宿主上不存在时，docker compose 会在创建阶段直接失败，应用中心表现为
+    「compose 或 container 异常」并反复启用失败。此处先校验，失败后仅移除
+    「指向不存在路径」的挂载/设备/安全配置行，其余配置一律不动。
+    """
+    targets = [COMPOSE, "/docker/docker-compose.yaml"]
+    for comp in targets:
+        try:
+            if not os.path.exists(comp):
+                ### 3.9.4 加固：/docker/docker-compose.yaml 被外部删除/损坏时，
+                ### 旧逻辑直接跳过，随后 compose 无文件可用 → 飞牛报
+                ### 「compose 文件异常」。现从应用目录内的原始文件恢复一份。
+                src = os.path.join(APP_DEST, "docker", "docker-compose.yaml")
+                if comp != COMPOSE and os.path.exists(src):
+                    try:
+                        os.makedirs(os.path.dirname(comp), exist_ok=True)
+                        with open(src, "rb") as _f, open(comp, "wb") as _g:
+                            _g.write(_f.read())
+                        log("compose 文件缺失，已从应用目录恢复：%s" % comp)
+                    except Exception as _e:
+                        log("compose 文件恢复失败(%s)：%r" % (comp, _e))
+                continue
+            d = os.path.dirname(comp) or "/"
+            cmd = "cd %s && docker compose config -q" % d
+            rc = subprocess.run(cmd, shell=True, capture_output=True, timeout=90)
+            if rc.returncode == 0:
+                continue
+            log("compose 校验失败，开始自愈: %s" % comp)
+            with open(comp, encoding="utf-8", errors="replace") as f:
+                lines = f.read().split("\n")
+            fixed, removed = [], []
+            for l in lines:
+                m_vol = re.match(r"^(\s*-\s*)(/[^:]+):([^:]+)(:ro|:rw)?\s*$", l)
+                if m_vol:
+                    if not os.path.exists(m_vol.group(2)):
+                        removed.append(m_vol.group(2)); continue
+                m_dev = re.match(r"^(\s*-\s*)(/dev/[^\s:]+)\s*$", l)
+                if m_dev:
+                    if not os.path.exists(m_dev.group(2)):
+                        removed.append(m_dev.group(2)); continue
+                m_sec = re.match(r"^(\s*-\s*seccomp=)(/[^\s]+)\s*$", l)
+                if m_sec:
+                    if not os.path.exists(m_sec.group(2)):
+                        removed.append("seccomp=" + m_sec.group(2)); continue
+                fixed.append(l)
+            if removed:
+                with open(comp, "w", encoding="utf-8", newline="\n") as f:
+                    f.write("\n".join(fixed))
+                for r in removed[:10]:
+                    log("  移除无效项: %s" % r)
+                rc2 = subprocess.run(cmd, shell=True, capture_output=True, timeout=90)
+                log("自愈后校验: %s" % ("通过" if rc2.returncode == 0 else "仍失败"))
+            else:
+                log("未发现无效挂载/设备，compose 错误另有原因")
+        except Exception as e:
+            log("compose 自愈异常(%s)：%r" % (comp, e))
+
+
+def heal_var_perm():
+    """3.9.2 热修：var 下的日志/锁/标记文件若被早期系统身份流程建为系统账号所有，
+    之后以普通用户 docker-yunxia 运行的开机巡检就写不进去 —— 实测表现为
+    「面板/ADB 装完应用桌面一直不出图标」（app_desktop_sync 在加锁处静默退出）
+    以及 harden_system / fix_app_icons 节流失效、每分钟刷 Permission denied。
+    这里只纠正这几类文件（.log/.pid/.lock/.stamp）的属主，不动其它文件、不递归。"""
+    import pwd
+    import stat as _stat
+    try:
+        pw = pwd.getpwnam("docker-yunxia")
+    except KeyError:
+        return
+    ### 3.9.9-r40：原来非 root 直接 return，于是「飞牛以包用户调用 start」这条
+    ### 最常见的路径上，属主污染永远修不掉。包用户确实不能 chown，但可以把
+    ### 自己写不进去的日志/锁文件改名让路（同目录改名只需目录写权限），
+    ### 后续脚本再创建时属主自然就是包用户 —— 实测这就是看护起不来的根因
+    ### （boot_guard 的 nohup 重定向打不开日志 → 巡检进程当场退出、无任何提示）。
+    _is_root = (os.geteuid() == 0)
+    fixed = 0
+    unstuck = 0
+    try:
+        names = os.listdir(VAR_DIR)
+    except OSError:
+        return
+    for fn in names:
+        if not fn.endswith((".log", ".pid", ".lock", ".stamp")):
+            continue
+        p = os.path.join(VAR_DIR, fn)
+        try:
+            st = os.lstat(p)
+        except OSError:
+            continue
+        if not _stat.S_ISREG(st.st_mode):
+            continue
+        if st.st_uid == pw.pw_uid and st.st_gid == pw.pw_gid:
+            continue
+        if _is_root:
+            try:
+                os.chown(p, pw.pw_uid, pw.pw_gid)
+                fixed += 1
+            except OSError:
+                pass
+        else:
+            ### 不是自己不可写就不用管（例如组权限已放开）
+            if os.access(p, os.W_OK):
+                continue
+            try:
+                os.rename(p, "%s.stale.%d" % (p, int(time.time())))
+                unstuck += 1
+            except OSError:
+                pass
+    if unstuck:
+        log("已让路 %d 个当前身份不可写的日志/锁文件（原属主非本应用账号，改名后由脚本重建）" % unstuck)
+    if fixed:
+        log("已纠正 var 下 %d 个日志/锁/标记文件的属主（原为系统账号，普通用户无法写入）" % fixed)
+
+    # 3.9.3 补充：var 顶层/子层遗留 strays（实测 2026-10-31 全新安装窗：
+    # var/props 为 0:0 755 —— 上一个会话系统身份操作的残留；apply_rebrand
+    # 的「rm -rf props → mv props.new → props」原子切换因此无法完成，
+    # 身份伪装画像素材整体缺失）。刻意整棵跳过并剪枝 vol-* / tmp* 开头的
+    # 数据目录：内部是容器写入的 redroid 数据分区，条目量大、属主本就是容器侧
+    # 身份，不应被宿主侧纠正；其余目录条目数很少，走一遍成本可忽略。
+    _pair = (pw.pw_uid, pw.pw_gid)
+    fixed2 = 0
+    ### 下面整段依赖 chown，非 root 身份跑只会白抛一串 PermissionError，直接跳过
+    if not _is_root:
+        return
+    try:
+        for _base, dirs, files in os.walk(VAR_DIR):
+            keep = []
+            for d in list(dirs):
+                p = os.path.join(_base, d)
+                try:
+                    st = os.lstat(p)
+                except OSError:
+                    continue
+                if d.startswith(("vol-", "tmp")):
+                    continue
+                keep.append(d)
+                if (st.st_uid, st.st_gid) != _pair:
+                    try:
+                        os.chown(p, pw.pw_uid, pw.pw_gid)
+                        fixed2 += 1
+                    except OSError:
+                        pass
+            dirs[:] = keep
+            for f in files:
+                ### 3.9.9-r40：这里原来写的是 os.path.join(root, f)，而循环变量叫 _base ——
+                ### root 从未定义，一旦以系统身份执行到本段必抛 NameError，整个 start 中断。
+                p = os.path.join(_base, f)
+                try:
+                    st = os.lstat(p)
+                except OSError:
+                    continue
+                if (st.st_uid, st.st_gid) != _pair:
+                    try:
+                        os.chown(p, pw.pw_uid, pw.pw_gid)
+                        fixed2 += 1
+                    except OSError:
+                        pass
+    except OSError:
+        pass
+    if fixed2:
+        log("已纠正 var 下 %d 个遗留物件的属主（排除 vol-*/tmp* 数据目录；3.9.3 权限修正）" % fixed2)
+
+
+def heal_tree_perm():
+    """3.9.3 补充：应用树在解包后的一段窗口内可能仍是 系统属主（实测
+    2026-10-31 全新安装：官方日志 tune_compose 对 compose 的 grep/sed 共
+    19 条 Permission denied，且同一次安装的后段权限又被应用中心归一化）。
+    这里以 系统身份把应用树内非 docker-yunxia 属主的物件纠正回来，
+    只动本应用目录；此后 boot_guard 巡检里的 compose 写入 / apply_rebrand
+    重放才能成立。每一条仅在实际不一致时才纠正，正常安装空转成本可忽略。"""
+    import stat as _stat
+    try:
+        pw = pwd.getpwnam("docker-yunxia")
+    except KeyError:
+        return
+    if os.geteuid() != 0:
+        return
+    _pair = (pw.pw_uid, pw.pw_gid)
+    fixed = 0
+    try:
+        for root, dirs, files in os.walk(APP_DEST):
+            for nm in list(dirs) + files:
+                p = os.path.join(root, nm)
+                try:
+                    st = os.lstat(p)
+                except OSError:
+                    continue
+                if (st.st_uid, st.st_gid) == _pair:
+                    continue
+                try:
+                    os.chown(p, pw.pw_uid, pw.pw_gid)
+                    fixed += 1
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    if fixed:
+        log("已纠正应用树内 %d 个物件的属主（3.9.3 权限修正）" % fixed)
+
+
+def _ensure_uinput():
+    """确保宿主 uinput 驱动可用、设备节点可读写。
+
+    容器里的 scrcpy 内置键盘与低延迟注入都依赖 /dev/uinput。fnOS 默认不加载
+    uinput 模块，只留一个无效节点，容器里 open 会报 ENODEV（"no such device"）。
+    这时控制只能退回 adb input —— 每次点击/滑动都要起一个 Java 进程，在低配
+    机器上很容易把 system_server 拖到「系统界面没有响应」。
+    2026-12-15 虚拟机实测：modprobe 之后 avd 日志从「内置键盘未生效」变成
+    「已补齐容器内置键盘（BuiltInKeyboardId 不再是 -2）」，滑动明显跟手。
+    失败只记日志，绝不影响启动。"""
+    try:
+        mods = ""
+        try:
+            with open("/proc/modules", "r") as f:
+                mods = f.read()
+        except Exception:
+            pass
+        if "uinput" not in mods:
+            r = subprocess.run(["modprobe", "uinput"], capture_output=True, timeout=15)
+            if r.returncode == 0:
+                log("已加载宿主 uinput 模块（容器内置键盘/低延迟注入用）")
+            else:
+                log("加载 uinput 模块失败（如需更低输入延迟，请手动执行 modprobe uinput）")
+        try:
+            st = os.stat("/dev/uinput")
+            if (st.st_mode & 0o666) != 0o666:
+                os.chmod("/dev/uinput", 0o666)
+                log("已放开 /dev/uinput 读写权限（0666）")
+        except Exception:
+            pass
+    except Exception as e:
+        log("uinput 检查异常：%r" % (e,))
+
+
+def _wait_docker(max_wait=300):
+    """3.9.4 加固：等待 docker 守护就绪，避免开机/重启后立刻点「启用」时
+    docker 尚未起来，所有 docker 调用直接失败，飞牛据此弹出「docker不可用」。
+    实测（2026-11-02 用户反馈）该提示多数不是真的不可用，而是时序问题。
+    ### 3.9.9-r23：90 秒 → 300 秒。2026-11-15 群友反馈「NAS 重启后应用起不来、
+    ### 提示 docker 不可用、等很久也不行」。慢盘/容器多的机器上 dockerd 起步
+    ### 常常超过 90 秒，而这一步超时之后紧接着就是 compose up，一旦 docker 还没好，
+    ### 容器就建不出来；此时只有等 boot_guard 下一轮巡检（60 秒一次）再来，
+    ### 用户看到的就是「一直在转圈」。等满 5 分钟的成本远低于让用户手动点一次启用。
+    这里最多等 max_wait 秒；超时也不退出（后续每步都各自容错并重试），
+    仅记录日志，绝不因等待失败而让整个启用失败。"""
+    try:
+        import time as _t
+        waited = 0
+        while waited < max_wait:
+            r = subprocess.run(["docker", "info"], capture_output=True, timeout=15)
+            if r.returncode == 0:
+                if waited:
+                    log("docker 守护已就绪（等待 %d 秒）" % waited)
+                return True
+            _t.sleep(3)
+            waited += 3
+        log("等待 docker 守护 %d 秒仍未就绪，继续尝试后续步骤（各步骤独立容错）" % max_wait)
+    except Exception as e:
+        log("等待 docker 守护异常：%r" % (e,))
+    return False
+
+
+def start():
+    log("=== 启动 yunxia 3.9.8 ===")
+    ### 3.9.9-r50：用户点「启用」→ 清掉持久停用标记，否则自愈/开机自启会一直被挡住。
+    try:
+        os.remove(os.path.join(VAR_DIR, ".app_disabled"))
+    except OSError:
+        pass
+    _wait_docker()
+    _ensure_uinput()
+    ### 3.9.9-r25：快速恢复路径 —— NAS 重启后最常见的就是「容器被 docker 自己拉起、
+    ### 网关和看护没起」。这种状态下走完整启动流程（heal → compose up → 等 boot）
+    ### 要几十秒，而实际只缺网关与 boot_guard。先看一眼，缺什么补什么，秒级恢复。
+    ### 判断是只读的，任何异常都回落到完整流程，不影响原有行为。
+    try:
+        _ps = run("docker ps --filter name=yunxia-redroid --format '{{.Names}}'", timeout=10)
+        ### Docker 守护繁忙（例如正在拉取 GMS 镜像）时查询会超时。此时不要落到完整启动/
+        ### 重建流程，只把网关与看护补齐即可，避免打断正在运行的容器。
+        if _ps is None:
+            log("快速恢复：docker ps 超时（守护繁忙）→ 仅补齐网关/看护，不重建容器")
+            start_gateway()
+            _bg0 = os.path.join(APP_DEST, "scripts", "boot_guard.sh")
+            if os.path.exists(_bg0):
+                try:
+                    _spawn_backend(["bash", _bg0, "start"], cwd=APP_DEST)
+                except Exception:
+                    pass
+            return
+        _cn = (_ps.stdout or b"").decode("utf-8", "replace") if _ps else ""
+        ### 3.9.9-r41：判活复用 _gateway_alive()，它已处理 /vol1/@appcenter 与
+        ### /var/apps/.../target 两个路径别名（旧写法只 grep $APP_DEST，别名不同就误判缺失）
+        if "yunxia-redroid" in _cn and not _gateway_alive():
+            log("快速恢复：redroid 容器已在运行，只缺网关/看护 → 直接补齐，不重建容器")
+            start_gateway()
+            _bg = os.path.join(APP_DEST, "scripts", "boot_guard.sh")
+            if os.path.exists(_bg):
+                ### 3.9.9-r28：优先 systemd（root 后端），它才起得来被停掉的容器
+                if _start_guard_service():
+                    log("后端看护已由 systemd 拉起（快速恢复）")
+                else:
+                    try:
+                        _spawn_backend(["bash", _bg, "start"], cwd=APP_DEST)
+                        log("开机守护已启动（快速恢复，非 systemd 路径）")
+                    except Exception as e:
+                        log("开机守护启动失败（快速恢复）：%r" % (e,))
+            log("快速恢复完成")
+            return
+    except Exception as e:
+        log("快速恢复判断异常，走完整流程：%r" % (e,))
+    heal_var_perm()
+    heal_tree_perm()
+    # 3.9.3：标记「用户希望本应用运行」—— boot_guard 见容器不存在时会主动创建
+    #（飞牛的「启用」只做 compose start，容器不存在会报 12005「docker不可用」）
+    try:
+        open(os.path.join(VAR_DIR, ".want_running"), "w").close()
+    except Exception:
+        pass
+    # 3.9.1：先确保 binder / tun 设备存在，否则 compose 的 devices 段必然创建失败
+    _dev = os.path.join(APP_DEST, "scripts", "ensure_devices.sh")
+    if os.path.exists(_dev):
+        try:
+            r = subprocess.run(["bash", _dev], capture_output=True, timeout=60)
+            for ln in (r.stdout or b"").decode("utf-8", "replace").strip().split("\n"):
+                if ln:
+                    log(ln)
+        except Exception as e:
+            log("设备自愈异常：%r" % (e,))
+    _selfheal_compose()
+    ### 3.9.4：清理 compose 因名字冲突产生的孤儿容器（形如 <hash>_yunxia-redroid）。
+    ### 这类容器是 compose 在旧容器未删除时新建又被改名留下的，会让看护、修复脚本
+    ### 按名字找不到目标容器，也会占着数据卷/网络造成下次创建的诡异失败。
+    run("docker ps -a --format '{{.Names}}' | grep -E '^[0-9a-f]{12}_yunxia-' "
+        "| xargs -r docker rm -f >/dev/null 2>&1 || true", timeout=60)
+    # 确保 AOSP 服务容器存在。
+    # 飞牛的「启用」只执行 compose start（只能启动已存在的容器），容器缺失时不会补建；
+    # 这里在启用链路上先把缺失的 redroid 容器补上（已存在时不受影响）。
+    if os.path.exists(COMPOSE):
+        for _svc, _cname in (("redroid", "yunxia-redroid"),):
+            _r = run("docker inspect -f '{{.State.Status}}' %s" % _cname, timeout=15)
+        if _r is None:
+            log("%s 容器状态查询超时 → 暂不补建（避免重建运行中的容器）" % _cname)
+        elif _r.returncode != 0:
+            log("%s 容器缺失 → 按 compose 补建" % _cname)
+            run("cd %s && docker compose -p yunxia up -d %s"
+                % (os.path.dirname(COMPOSE), _svc), timeout=240)
+    # 3.9.0：数据卷为 external，启动前幂等补建（缺失时 compose 会直接报错）
+    run("docker volume create yunxia-data >/dev/null 2>&1", timeout=30)
+
+    # 3.9.9-r65：**网关必须最先起来**。
+    # 实测 2026-11-20 22:10（用户停用→启用）：启用流程里前面要补建容器、跑
+    # tune_resources / runtime_profile / runtime_guard / gpu_release
+    # 六个脚本，同步耗时几十秒；网关排在最后才启动，这段时间 app.sock 不存在，
+    # 飞牛 nginx 直接回纯文字「Bad Gateway」，用户只能反复关开窗口碰运气。
+    # 网关自身在 8443 不通时会返回「正在安装/启动」的等待页（statusPageHTML），
+    # 所以只要它先起，飞牛入口立刻可用，后面慢什么都在等待页里等着即可。
+    start_gateway()
+
+    _tune = os.path.join(APP_DEST, "scripts", "tune_resources.sh")
+    if os.path.exists(_tune):
+        run("bash '%s' '%s'" % (_tune, COMPOSE), timeout=30)
+    # 3.9.8：按安装时选择的权限级别重新应用 seccomp 约束（启用时保持与选择一致）
+    _rl = os.path.join(APP_DEST, "scripts", "runtime_profile.sh")
+    if os.path.exists(_rl):
+        run("bash '%s' '%s'" % (_rl, COMPOSE), timeout=30)
+    # 3.9.9：受限档运行期复核（无 su / adbd 非 root / ADB 仅绑本机）
+    _lockdown = os.path.join(APP_DEST, "scripts", "runtime_guard.sh")
+    if os.path.exists(_lockdown):
+        run("TRIM_PKGVAR='%s' bash '%s'" % (VAR_DIR, _lockdown), timeout=120)
+    # GPU 权限释放
+    gpu_script = os.path.join(APP_DEST, "scripts", "gpu_release.sh")
+    if os.path.exists(gpu_script):
+        run("bash %s --compose %s" % (gpu_script, COMPOSE), timeout=30)
+
+    # 后台拉取镜像（3.9.8：以系统身份运行时降权到包用户，避免后台守护以 高权限常驻）
+    pull_script = os.path.join(APP_DEST, "scripts", "start_pull_bg.sh")
+    if os.path.exists(pull_script):
+        _pkg_user = os.environ.get("TRIM_RUN_USERNAME", "docker-yunxia")
+        if os.geteuid() == 0 and shutil.which("runuser"):
+            subprocess.Popen(["runuser", "-u", _pkg_user, "--", "bash", pull_script],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            subprocess.Popen(["bash", pull_script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    # 3.9.8：宿主 udev 放权规则已取消（放权在容器内完成，见 scripts/gpu_release.sh）
+
+    # 网关已在前面优先拉起（3.9.9-r65），此处不再重复调用
+
+    # 语言和时区必须独立于任何投屏/agent 组件。容器刚启动时等待 boot_completed，
+    # 随即收敛为简体中文、Asia/Shanghai，避免等 boot_guard 下一轮才修正。
+    locale_script = os.path.join(APP_DEST, "scripts", "fix_locale.sh")
+    if os.path.exists(locale_script):
+        try:
+            subprocess.Popen(
+                ["bash", locale_script, "--wait"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                cwd=APP_DEST, start_new_session=True
+            )
+            log("语言/时区启动收敛任务已启动")
+        except Exception as e:
+            log("语言/时区启动收敛任务启动失败：%r" % (e,))
+
+    start_daemon()
+
+    start_supervisor()
+
+    boot_guard = os.path.join(APP_DEST, "scripts", "boot_guard.sh")
+    if os.path.exists(boot_guard):
+        try:
+            _bgp = _spawn_backend(["bash", boot_guard, "start"], cwd=APP_DEST)
+            ### 3.9.9-r40：boot_guard.sh start 会自检「巡检进程是否真的活了」并以
+            ### 返回码告知结果（日志不可写时它会立刻失败）。这里必须把结论写进主日志，
+            ### 而不是无条件打印「已启动」—— 历史事故就是无条件打印，实际一个巡检
+            ### 进程都没有，所有自愈静默失效，用户只觉得「过一会儿又坏了」。
+            try:
+                if _bgp is None:
+                    _bgrc = -1
+                else:
+                    _bgp.wait(timeout=12)
+                    _bgrc = _bgp.returncode
+            except Exception:
+                _bgrc = 0
+            ### 3.9.9-r41：用 _boot_guard_alive()（/proc argv 精确比对）代替 ps|grep，
+            ### 免得两个路径别名 / grep 模式串自匹配造成误判。
+            if _boot_guard_alive():
+                log("开机守护已常驻（boot_guard.sh supervise）")
+            else:
+                log("警告：开机守护未常驻（返回码 %s），卡启动/agent 断线等自愈将失效；"
+                    "请检查 %s/boot_guard.log 是否可写" % (_bgrc, VAR_DIR))
+        except Exception as e:
+            log("开机守护启动失败：%r" % (e,))
+
+    gms_script = os.path.join(APP_DEST, "scripts", "install_gms.sh")
+    if os.path.exists(gms_script):
+        try:
+            subprocess.Popen(
+                ["bash", gms_script],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                cwd=APP_DEST, start_new_session=True,
+                env={**os.environ, "TRIM_APPDEST": APP_DEST, "TRIM_PKGVAR": VAR_DIR}
+            )
+            log("GMS安装脚本已启动（如选择了安装则自动执行）")
+        except Exception as e:
+            log("GMS安装脚本启动失败：%r" % (e,))
+
+    # 3.9.9：画面服务已改为宿主内置进程（fncast），不再有 webrtc 容器。
+    # 启用时幂等拉起：已在跑就跳过，未跑则起到 ports.conf 的 WEB_PORT 上。
+    _fc = os.path.join(APP_DEST, "scripts", "fncast_daemon.sh")
+    if os.path.exists(_fc):
+        run("TRIM_PKGVAR='%s' TRIM_PKGDEST='%s' TRIM_APPDEST='%s' bash '%s' start >/dev/null 2>&1"
+            % (VAR_DIR, APP_DEST, APP_DEST, _fc), timeout=60)
+        log("画面服务（内置投屏进程）已拉起")
+
+    # ADB 转发
+    adb_script = os.path.join(APP_DEST, "scripts", "redroid_adb_forward.sh")
+    if os.path.exists(adb_script):
+        subprocess.Popen(["bash", adb_script, "install"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    ### 3.9.9-r70：启用返回前等容器与画面服务就绪（同 install_callback）。
+    ### 停用→启用后容器重新开机要 30-60 秒，原逻辑打完「启动完成」就 return，
+    ### 飞牛放行入口、用户点进去撞上「AOSP 系统正在启动」页，看着像崩溃。
+    ### 等到 boot_completed=1 且 8443=200 再返回；上限 100 秒，超时照常放行
+    ### （网关等待页兜底），绝不卡住启用流程。
+    import time as _t
+    for _i in range(50):
+        _boot = run("docker exec yunxia-redroid getprop sys.boot_completed 2>/dev/null | tr -d '\\r\\n '", timeout=6)
+        _boot_s = (_boot.stdout or b"").decode("utf-8", "replace").strip() if _boot is not None else ""
+        _boot_ok = _boot_s == "1"
+        # 3.9.9：内置投屏进程走明文 HTTP，端口取 ports.conf 的 WEB_PORT
+        _wp = "18445"
+        try:
+            with open(os.path.join(VAR_DIR, "ports.conf")) as _pf:
+                for _ln in _pf:
+                    if _ln.startswith("WEB_PORT="):
+                        _v = _ln.strip().split("=", 1)[1]
+                        if _v.isdigit():
+                            _wp = _v
+                        break
+        except Exception:
+            pass
+        # 2026-12-12：`%{http_code}` 会被本行的 %-格式化当成格式符，抛
+        #   ValueError: unsupported format character '{'
+        # cmd/main start 在第 1057 行直接崩掉 → 网关/看护一个都起不来 → 应用中心点开只有 Not Found。
+        # 这里转义成 %%{http_code}，curl 收到的仍是 %{http_code}。
+        _http = run("curl -s -o /dev/null -w '%%{http_code}' --max-time 2 http://127.0.0.1:%s/ 2>/dev/null" % _wp, timeout=5)
+        _http_s = (_http.stdout or b"").decode("utf-8", "replace").strip() if _http is not None else ""
+        _http_ok = _http_s == "200"
+        # 2026-12-06（D23）：网关在容器没起来时也返回 200 —— 那是「正在安装中 / AOSP 系统正在启动」
+        #   等待页。必须同时确认响应体不是等待页，否则会把等待页当成「已就绪」。
+        _body = run("curl -s --max-time 2 http://127.0.0.1:%s/ 2>/dev/null | head -c 4096" % _wp, timeout=5)
+        _body_s = (_body.stdout or b"").decode("utf-8", "replace") if _body is not None else ""
+        _waiting = ("正在安装中" in _body_s) or ("AOSP 系统正在启动" in _body_s) or ("画面服务正在启动" in _body_s)
+        # 【2026-12-18】状态页的「画面服务未响应 / 投屏服务无响应」也算未就绪：
+        # 原来只认「正在启动/正在安装」，命中异常页时会被当成已就绪直接放行入口，
+        # 用户点开第一眼就是红脸（群友「每次更新或重启就出现」的现场）。
+        # 这里把它并进等待条件，最多等满 100 秒，期间投屏服务会被巡检拉起。
+        if ("画面服务未响应" in _body_s) or ("投屏服务无响应" in _body_s) or ("投屏服务正在启动" in _body_s):
+            _waiting = True
+        if _boot_ok and _http_ok and not _waiting:
+            log("入口放行前已就绪（AOSP boot 完成 + 画面服务 200 + 非等待页，已等待 %d 秒）" % (_i * 2))
+            break
+        _t.sleep(2)
+    else:
+        log("等待就绪达上限（100s）仍未就绪（boot=%s http=%s 等待页=%s），放行入口由网关等待页兜底（启用不失败）"
+            % (_boot_s or "未启动", _http_s or "无", "是" if _waiting else "否"))
+
+    ### 2026-12-06（D25）：收尾自检 —— 连容器都不存在时不能静默放行。
+    ###   实测 GMS 预下载卡死会让「建容器」整条链路不执行，启用流程照样返回成功，
+    ###   用户点进去只有一个网关等待页（空壳）。容器不存在且后台拉取已结束时补一次
+    ###   compose up；仍失败就明确报错。后台拉取还在跑时绝不插手，避免两个 compose 抢同一份配置。
+    def _container_exists():
+        _r = run("docker ps -a --format '{{.Names}}' 2>/dev/null", timeout=15)
+        return bool(_r is not None and b"yunxia-redroid" in (_r.stdout or b""))
+
+    if not _container_exists():
+        if _image_pulling():
+            log("收尾自检：容器尚未创建，后台拉取仍在进行，不重复起容器")
+        else:
+            log("收尾自检：没有任何 yunxia-redroid 容器且后台拉取已结束，补一次 compose up…")
+            _compose_dir = os.path.join(APP_DEST, "docker")
+            if os.path.exists(os.path.join(_compose_dir, "docker-compose.yaml")):
+                run("cd '%s' && timeout 60 docker compose -p yunxia up -d --timeout 8 2>&1 | tail -n 5"
+                    % _compose_dir, timeout=90)
+            if _container_exists():
+                log("收尾自检：补起容器成功")
+            else:
+                log("收尾自检失败：容器仍不存在，请查看 pull.log 与 docker logs yunxia-redroid")
+
+    log("启动完成")
+
+def stop():
+    log("=== 停止 yunxia ===")
+    ### 3.9.9-r41：**先把「用户主动停用」标记落盘，再动任何进程/容器**。
+    ### 标记内容是当前 boot_id，与 boot_guard 的 .user_stopped 完全同一套语义：
+    ###   · 同一次开机内有效 → 看护与 status 自愈都不得把容器拉回来；
+    ###   · 重启后 boot_id 变化 → 自动失效，恢复正常自愈。
+    ### 历史事故：停用瞬间看护还没轮到巡检（60 秒一轮），容器被当成「异常停止」
+    ### 又拉回来，表现成「点了停用，容器自己又起来了」。这里在入口处堵掉这个窗口。
+    try:
+        with open(os.path.join(VAR_DIR, ".user_stopped"), "w") as _uf:
+            _uf.write(_boot_id())
+    except Exception as e:
+        log("写停用标记失败：%r" % (e,))
+    ### 3.9.9-r50：再写一份「持久停用」标记（不带 boot_id，重启后仍有效）。
+    ### 开机自启脚本 boot_start.sh 与看护都认它，避免「停用 → 重启 → 又被拉起来」。
+    try:
+        with open(os.path.join(VAR_DIR, ".app_disabled"), "w") as _df:
+            _df.write(_boot_id())
+    except Exception as e:
+        log("写持久停用标记失败：%r" % (e,))
+    ### 撤掉「希望运行」标记：重启后 status 不再自动把容器拉起来
+    try:
+        os.remove(os.path.join(VAR_DIR, ".want_running"))
+    except OSError:
+        pass
+    ### 先停看护类进程，最后再停容器，避免停机过程中被重新拉起。
+    stop_gateway()
+    stop_daemon()
+    stop_supervisor()
+    ### 3.9.9：内置投屏进程不在 compose 里，必须单独停 —— 否则 8443 仍被占用，
+    ### 表现为「停用了但画面端口还开着」。先优雅停（写 exit=143 状态），
+    ### 供 boot_guard 判定「这是用户停用，不要自动拉起」。
+    _fc_stop = os.path.join(APP_DEST, "scripts", "fncast_daemon.sh")
+    if os.path.exists(_fc_stop):
+        run("TRIM_PKGVAR='%s' TRIM_PKGDEST='%s' TRIM_APPDEST='%s' bash '%s' stop >/dev/null 2>&1"
+            % (VAR_DIR, APP_DEST, APP_DEST, _fc_stop), timeout=30)
+    ### 3.9.2 修正：停用后仍有守护残留在宿主（实测 gateway/audio_fix/fix_keystore 三个
+    ### 进程照跑）。容器虽已停、端口已断，但进程占内存、且下次启用会出现双实例互相干扰。
+    ### 这里按「命令行同时含本应用路径与脚本名」精确清理，避免误杀别家同名脚本。
+    _APP = APP_DEST.rstrip("/")
+    _APP2 = os.path.realpath(_APP).rstrip("/")
+    ### 3.9.4：名单补全 —— agent_watchdog_loop.sh / yunxia_daemon.sh / supervisor.sh
+    ### 等此前未列入的常驻看护会把已停的容器重新拉起（实测：stop 返回 0 但 30 秒后
+    ### 容器又 Up，表现为「停用无效」）。
+    for _name in ("boot_guard.sh", "fix_keystore.sh",
+                  "fix_gpu_perms.sh", "fix_storage_perm.sh", "fix_app_icons.sh",
+                  "audio_watchdog.sh", "keep_awake.sh", "gw_socket.sh",
+                  "redroid_adb_forward.sh", "check_abi_apps.sh", "fix_pms_loop.sh",
+                  "agent_watchdog_loop.sh", "yunxia_daemon.sh", "supervisor.sh",
+                  "pull_image.sh", "start_pull_bg.sh", "install_gms.sh"):
+        for _pre in (_APP, _APP2):
+            run("for p in $(ps -eo pid,args | grep -F '%s/scripts/%s' | grep -v grep | awk '{print $1}'); do kill -9 $p 2>/dev/null; done" % (_pre, _name), timeout=20)
+    for _pre in (_APP, _APP2):
+        run("for p in $(ps -eo pid,args | grep -F '%s/server/audio_fix.py' | grep -v grep | awk '{print $1}'); do kill -9 $p 2>/dev/null; done" % _pre, timeout=20)
+        ### 3.9.4：看护类进程已清理，此时再停容器，避免停机过程中被重新拉起
+    if os.path.exists(COMPOSE):
+        ### 3.9.9-r23：等 SIGTERM 的时间从 60 秒降到 8 秒。
+        ### 2026-11-15 实测（浏览器点「停用」全程采样）：redroid 容器**根本不响应 SIGTERM**，
+        ### compose stop 一路等到自己超时才发 SIGKILL，最终退出码 137。
+        ### 也就是那 60 秒是纯白等 —— 用户看到「停用中」转圈 100 秒，还以为卡死了。
+        ### AOSP 的 /data 由内核文件系统管理，强杀不会丢数据；真正要保护的写入在
+        ### 容器停之前就已经落盘。这里只留 8 秒给还活着的进程收尾。
+        run("cd %s && docker compose -p yunxia stop -t 8" % os.path.dirname(COMPOSE), timeout=40)
+        # 兜底：compose 停不掉（容器状态卡死）时强制停止
+        run("docker ps --filter name=yunxia --format '{{.Names}}' | "
+            "xargs -r docker stop -t 8 >/dev/null 2>&1 || true", timeout=60)
+    ### 3.9.4：压制复查 —— 停止后再观察 3 轮，若仍有容器被外部拉起则重复停止。
+    ### 保证「点停用后确实停住」，而不是停完几秒又被某条看护链路拉起。
+    for _round in range(3):
+        r = run("docker ps --filter name=yunxia --format '{{.Names}}'", timeout=15)
+        names = (r.stdout or b"").decode("utf-8", "replace").strip() if r else ""
+        if not names:
+            break
+        log("检测到容器仍在运行（第 %d 轮复查）：%s → 再次停止" % (_round + 1, names.replace("\n", " ")))
+        if os.path.exists(COMPOSE):
+            run("cd %s && docker compose -p yunxia stop -t 8" % os.path.dirname(COMPOSE), timeout=40)
+        run("docker ps --filter name=yunxia --format '{{.Names}}' | "
+            "xargs -r docker stop -t 8 >/dev/null 2>&1 || true", timeout=60)
+        time.sleep(4)
+    log("停止完成")
+
+def status():
+    """应用是否在运行 —— 以**容器**为准，同时把 status 当成开机自愈的最后一个入口。
+    ### 3.9.9-r26（修正 r25 的回归，重要）：
+    ### r25 曾把这里改成「缺网关就报未运行」，结果飞牛据此判定应用起不来：
+    ###   应用中心一直转「启用中」→ 超时退回「停用」→ 用户点了启用也没用。
+    ### 实测证据（20:25-20:32 的 main.log，13 条全是 status，**没有一条 start**）：
+    ### **飞牛开机后只轮询 status，从不主动调 start**。
+    ### 所以这里绝不能因为「网关没起」就报未运行 —— 那会形成死锁：
+    ###   status 说没运行 → 飞牛不启动 → status 一直没运行。
+    ### 现在的策略：
+    ###   · 返回值只看容器（保证飞牛状态机稳定，不再卡「启用中」）；
+    ###   · 顺手检查网关，缺失就以包用户身份补起（ensure_gateway_quiet，30 秒防抖）。
+    ###     status 是开机后唯一被周期性调用的入口，也是唯一能做自愈的位置。
+    """
+    ### 3.9.9-r47：**必须先补网络**。飞牛「停用」走 compose down 会把 macvlan 网络
+    ### yunxia_lan 一起删掉，再点「启用」时容器配置里的 NetworkID 已失效 →
+    ### compose start 报 network not found，容器永远起不来（实测 21:53 启用后 4 分钟无容器）。
+    ### 停用期间每轮 status 都会补一次，保证用户随时点启用都能成功。
+    try:
+        _ensure_lan_network()
+    except Exception as e:
+        log("状态检查补网络异常：%r" % (e,))
+    result = run("docker ps --filter name=yunxia --format '{{.Names}}'", timeout=10)
+    ### 2026-12-17：docker 查询超时只代表守护繁忙（拉镜像/磁盘忙），不代表容器停了。
+    ### 不能据此退出 3 并触发 _selfheal_down（会误拉 start_pull_bg 重启容器）；保持原状并补网关/看护。
+    if result is None:
+        log("状态检查：docker ps 超时（守护繁忙）→ 不判定为停止，不触发自愈")
+        try:
+            ensure_gateway_quiet()
+        except Exception as e:
+            log("状态检查补起网关异常：%r" % (e,))
+        sys.exit(0)
+    if not (result and b"yunxia-redroid" in result.stdout):
+        ### 3.9.9-r29：装完到容器建出来之间正在下镜像，别让飞牛把这当成「没运行」
+        if _image_pulling():
+            log("状态检查：容器尚未创建，但镜像仍在后台拉取 → 视为「准备中」")
+            sys.exit(0)
+        ### 3.9.9-r41：容器不在运行时不再一味 exit(3) 干等 —— 分三种情况处理：
+        ###   ① 用户主动停用（.user_stopped 记的是本轮 boot_id）→ 尊重，谁都不许拉；
+        ###   ② 从没启用过（无 .want_running）→ 不擅自动；
+        ###   ③ 其余（重启后 docker 没把容器带起来 / 容器被删 / 上次 up 失败）→
+        ###      后台自愈：容器还在就 compose start，不在就先拉镜像再创建。
+        ### 返回值仍按容器实际状态给（不在运行 = 3），飞牛状态机语义不变，
+        ### 不会重演 r25「一直转启用中」的死锁。
+        if _user_stopped_flag():
+            sys.exit(3)
+        if not os.path.exists(os.path.join(VAR_DIR, ".want_running")):
+            sys.exit(3)
+        try:
+            _selfheal_down()
+        except Exception as e:
+            log("状态检查自愈异常：%r" % (e,))
+        sys.exit(3)
+    ### 容器在跑 = 用户希望它跑：把「希望运行」标记补回来，
+    ### 这样以后即使容器异常停止/被清理，status 也有依据去自愈（stop 会删掉它）。
+    try:
+        open(os.path.join(VAR_DIR, ".want_running"), "w").close()
+    except Exception:
+        pass
+    ### 同时清掉停用标记 —— 容器都在跑了，说明用户已经重新启用。
+    ### 不清的话，下次容器异常停止时 _user_stopped_flag() 会误判成「用户停用」而不自愈。
+    try:
+        os.remove(os.path.join(VAR_DIR, ".user_stopped"))
+    except OSError:
+        pass
+    try:
+        ensure_gateway_quiet()
+    except Exception as e:
+        log("状态检查补起网关异常：%r" % (e,))
+    sys.exit(0)
+
+if __name__ == "__main__":
+    action = sys.argv[1] if len(sys.argv) > 1 else "start"
+    if action == "start":
+        start()
+    elif action == "stop":
+        stop()
+    elif action == "status":
+        status()
+    else:
+        ### 3.9.9-r49：飞牛在不同版本里可能传非标准动作（重启后网关迟迟不起，
+        ### 需要确认它到底调了什么）。这里先记一条日志，再按「只在缺失时补起
+        ### 网关/看护」做一次自愈（不重建容器、不改启动架构），返回值保持原样。
+        log("收到未知动作：%s（按状态自愈处理，不重建容器）" % (action,))
+        try:
+            ensure_gateway_quiet()
+            _ensure_boot_guard_quiet()
+        except Exception as e:
+            log("未知动作自愈异常：%r" % (e,))
+        print("用法：%s {start|stop|status}" % sys.argv[0])
+        sys.exit(1)

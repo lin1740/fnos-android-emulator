@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+# 重置控制台管理员账号为 admin / admin（首次登录会要求改密）。
+#
+# 用途：升级或重装沿用了旧账号库，用户忘了当时设的密码，登录页又只报「账号或密码不正确」。
+# 用法（在 NAS 上，必须用包用户执行，否则写出来的文件属主不对）：
+#   sudo -u docker-yunxia /var/apps/yunxia/cmd/reset_admin
+#
+# 只改账号口令，不动容器、不清投屏数据、不删已装应用。
+
+import hashlib
+import json
+import os
+import secrets
+import sys
+
+VAR = os.environ.get("TRIM_PKGVAR") or "/vol1/@appdata/yunxia"
+USERS = os.path.join(VAR, "users.json")
+SESS = os.path.join(VAR, "sessions.json")
+ITER = 200000
+
+
+def main():
+    if not os.path.isdir(VAR):
+        print("数据目录不存在：%s" % VAR, file=sys.stderr)
+        return 1
+    salt = secrets.token_bytes(16)
+    dk = hashlib.pbkdf2_hmac("sha256", b"admin", salt, ITER, 32)
+    db = {
+        "users": [
+            {
+                "name": "admin",
+                "salt": salt.hex(),
+                "hash": dk.hex(),
+                "iter": ITER,
+                "role": "admin",
+                "must_change": True,
+            }
+        ]
+    }
+    tmp = USERS + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(db, f, ensure_ascii=False, indent=2)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, USERS)
+    # 旧会话全部作废，避免重置后旧浏览器还留着管理员身份
+    try:
+        os.replace(SESS, SESS + ".bak")
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        print("清理会话失败（不影响登录）：%s" % e, file=sys.stderr)
+    print("已重置为 admin / admin，登录后请立即改密。")
+    print("文件：%s" % USERS)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

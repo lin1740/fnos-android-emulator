@@ -1,0 +1,13 @@
+{
+    ".url": {
+        "yunxia.Application": {
+            "title": "云匣",
+            "icon": "images/icon_{0}.png",
+            "type": "iframe",
+            "gatewayPrefix": "/app/yunxia",
+            "gatewaySocket": "app.sock",
+            "url": "/app/yunxia/",
+            "allUsers": true
+        }
+    }
+}

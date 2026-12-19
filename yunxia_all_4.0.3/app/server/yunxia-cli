@@ -1,0 +1,123 @@
+#!/bin/sh
+# yunxia CLI —— 用 API 密钥操控容器里的 AOSP 系统
+#
+# 装法（在 NAS 上，以有 docker 权限的账号执行）：
+#   cp yunxia-cli /usr/local/bin/yunxia && chmod +x /usr/local/bin/yunxia
+#   yunxia init http://127.0.0.1:18445 emk_xxxxxxxx
+#
+# 密钥需要勾选 exec:write（执行命令/装应用）和 screen:read（截图）。
+# 也可以不 init，直接用环境变量：YUNXIA_HOST / YUNXIA_KEY。
+
+set -e
+CONF="${YUNXIA_CONF:-$HOME/.config/yunxia/cli.conf}"
+if [ -f "$CONF" ]; then . "$CONF"; fi
+HOST="${YUNXIA_HOST:-http://127.0.0.1:18445}"
+KEY="${YUNXIA_KEY:-}"
+
+need_key() {
+  if [ -z "$KEY" ]; then
+    echo "未配置 API 密钥。先运行：yunxia init <地址> <密钥>" >&2
+    echo "（密钥在「设置 → API 密钥」里新建，并勾选 exec:write / screen:read）" >&2
+    exit 2
+  fi
+}
+
+jesc() { printf '%s' "$1" | tr -d '\r\n' | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+
+post() {
+  _p="$1"; _body="$2"
+  curl -sS -m "${YUNXIA_TIMEOUT:-70}" -X POST \
+    -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+    --data "$_body" "$HOST$_p"
+}
+
+get() {
+  curl -sS -m 30 -H "Authorization: Bearer $KEY" "$HOST$1"
+}
+
+ctl() { need_key; post /ext/v1/control "$1"; echo; }
+
+cmd="${1:-help}"
+case "$cmd" in
+  init)
+    [ -n "$2" ] && [ -n "$3" ] || { echo "用法：yunxia init <地址> <密钥>" >&2; exit 2; }
+    mkdir -p "$(dirname "$CONF")"
+    umask 077
+    printf 'YUNXIA_HOST=%s\nYUNXIA_KEY=%s\n' "$2" "$3" > "$CONF"
+    echo "已写入 $CONF"
+    ;;
+  status)
+    need_key; get /ext/v1/status; echo ;;
+  apps)
+    need_key; get /ext/v1/apps; echo ;;
+  devices)
+    need_key; get /ext/v1/devices; echo ;;
+  exec)
+    need_key; shift
+    [ $# -gt 0 ] || { echo "用法：yunxia exec <AOSP shell 命令>" >&2; exit 2; }
+    _c="$*"
+    post /ext/v1/android/exec "{\"cmd\":\"$(jesc "$_c")\"}" | sed -e 's/^/  /'
+    echo ;;
+  tap)
+    need_key
+    [ $# -ge 3 ] || { echo "用法：yunxia tap <x> <y>" >&2; exit 2; }
+    ctl "{\"type\":\"tap\",\"x\":$2,\"y\":$3}" ;;
+  swipe)
+    need_key
+    [ $# -ge 5 ] || { echo "用法：yunxia swipe <x1> <y1> <x2> <y2> [毫秒]" >&2; exit 2; }
+    _ms="${6:-300}"
+    ctl "{\"type\":\"swipe\",\"x1\":$2,\"y1\":$3,\"x2\":$4,\"y2\":$5,\"ms\":$_ms}" ;;
+  text)
+    need_key; shift
+    [ $# -gt 0 ] || { echo "用法：yunxia text <要输入的文字>" >&2; exit 2; }
+    ctl "{\"type\":\"text\",\"text\":\"$(jesc "$*")\"}" ;;
+  key)
+    need_key
+    case "${2:-}" in
+      back) _k=4 ;; home) _k=3 ;; menu) _k=82 ;; enter) _k=66 ;; del) _k=67 ;;
+      power) _k=26 ;; volup) _k=24 ;; voldown) _k=25 ;; *) _k="${2:-}" ;;
+    esac
+    case "$_k" in ''|*[!0-9]*) echo "按键用 back/home/menu/enter/del/power/volup/voldown 或数字码" >&2; exit 2;; esac
+    ctl "{\"type\":\"key\",\"key\":$_k}" ;;
+  screenshot)
+    need_key
+    _out="${2:-screen-$(date +%Y%m%d-%H%M%S).png}"
+    case "$_out" in /*) ;; *) _out="$PWD/$_out" ;; esac
+    curl -sS -m 30 -H "Authorization: Bearer $KEY" -o "$_out" "$HOST/ext/v1/android/screenshot"
+    if [ -s "$_out" ]; then echo "已保存 $_out ($(wc -c < "$_out") 字节)"; else echo "截图失败" >&2; rm -f "$_out"; exit 1; fi ;;
+  install)
+    need_key
+    [ -n "$2" ] || { echo "用法：yunxia install <apk 的 http(s) 地址>" >&2; exit 2; }
+    post /ext/v1/android/install "{\"url\":\"$(jesc "$2")\"}"; echo ;;
+  uninstall)
+    need_key
+    [ -n "$2" ] || { echo "用法：yunxia uninstall <应用包名>（先 yunxia apps 查包名）" >&2; exit 2; }
+    post /ext/v1/android/exec "{\"cmd\":\"pm uninstall --user 0 $(jesc "$2")\"}" | sed -e 's/^/  /'
+    echo ;;
+  ui)
+    need_key
+    # redroid 里 uiautomator 不一定可用：先试 /data/local/tmp，再退回窗口焦点
+    post /ext/v1/android/exec '{"cmd":"uiautomator dump /data/local/tmp/ui.xml >/dev/null 2>&1 && cat /data/local/tmp/ui.xml || { echo \"[uiautomator 不可用，退回窗口焦点]\"; dumpsys window 2>/dev/null | head -20; }","timeout":25}' | sed -e 's/\\n/\n/g'
+    echo ;;
+  help|*)
+    cat <<EOF
+yunxia —— 让 AI / 脚本操控这套云匣
+
+  yunxia init <地址> <密钥>     保存连接信息（如 http://127.0.0.1:18445）
+  yunxia status                投屏与设备状态
+  yunxia devices               设备列表
+  yunxia apps                  已安装应用
+  yunxia exec <命令>           在 redroid 里执行 shell（如 "pm list packages -3"）
+  yunxia ui                    导出当前界面层级（找控件坐标用）
+  yunxia tap <x> <y>           点击
+  yunxia swipe <x1> <y1> <x2> <y2> [毫秒]   滑动，默认 300ms
+  yunxia text <文字>           输入文字
+  yunxia key back|home|menu|enter|del|power|volup|voldown
+  yunxia screenshot [文件]     截图存到本地
+  yunxia install <apk地址>     从 http(s) 安装 APK
+  yunxia uninstall <包名>      卸载应用（先 yunxia apps 查包名）
+
+环境变量：YUNXIA_HOST / YUNXIA_KEY / YUNXIA_TIMEOUT
+EOF
+    ;;
+esac

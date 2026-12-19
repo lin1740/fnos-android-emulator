@@ -1,0 +1,151 @@
+#!/bin/bash
+
+### 统一反馈渠道
+### 3.9.1：升级/安装前先停网关。
+### 原因（群友实测反馈：每次更新后必现 Bad Gateway）：旧网关二进制正在运行时，
+### 升级过程的新文件替换会让旧进程继续跑旧映像（或在 ETXTBSY 下替换失败），
+### 形成「新配置 + 旧网关」混用 —— 协议解析、路由前缀都对不上，表现为 Bad Gateway。
+### 先 stop 释放二进制，升级完成后再由应用启用流程幂等 start。
+_gw_stop() {
+    for _b in "${TRIM_APPDEST}/server/gateway_amd64" "${TRIM_APPDEST}/server/gateway_arm64"; do
+        if [ -x "$_b" ]; then
+            TRIM_APPDEST="${TRIM_APPDEST}" TRIM_PKGVAR="${TRIM_PKGVAR:-/var/apps/yunxia/var}" \
+                "$_b" stop >/dev/null 2>&1 && echo "已停止旧网关：$(basename "$_b")" && return 0
+        fi
+    done
+    return 0
+}
+
+_gw_stop
+
+### 3.9.9：升级窗口 —— 升级一开始就停掉常驻看护，并留下窗口标记。
+###   飞牛紧接着会执行 docker-project 的 down/pull/up；看护若在这段时间发现
+###   「容器不存在」就 compose up 补建，会与飞牛按固定 container_name 的 up 撞车。
+###   实测 2026-11-08 12:55：升级界面弹「无法更新 yunxia」，
+###   日志为 conflict: container name "/yunxia-webrtc" is already in use。
+###   标记 30 分钟内有效（看护见标记一律不碰容器），upgrade_callback 收尾会删除
+###   标记并按降权方式重新拉起看护；即便升级失败，30 分钟后看护也会自动恢复巡检。
+_V="${TRIM_PKGVAR:-/var/apps/yunxia/var}"
+mkdir -p "$_V" 2>/dev/null || true
+date +%s > "$_V/.upgrade_window" 2>/dev/null || true
+chmod 644 "$_V/.upgrade_window" 2>/dev/null || true
+for _p in $(ps -eo pid,args 2>/dev/null \
+        | grep -E "yunxia/(target/)?scripts/(boot_guard|webrtc_watchdog)\.sh" \
+        | grep -v grep | awk '{print $1}'); do
+    kill -9 "$_p" 2>/dev/null || true
+    echo "已暂停升级期间可能抢建容器的看护进程：pid=$_p"
+done
+
+### 3.9.4：升级侧补磁盘预检（与安装侧同口径）——升级虽通常复用本地镜像，
+### 但 compose 重建、容器层写入仍需空间；剩余 <1GB 时宁可提前中止，
+### 避免升级到一半磁盘写满造成半成品状态。
+_disk_free=$(df -Pm /vol1 2>/dev/null | awk 'NR==2{print $4}')
+case "$_disk_free" in ''|*[!0-9]*) _disk_free=0 ;; esac
+if [ "$_disk_free" -gt 0 ] && [ "$_disk_free" -lt 1024 ]; then
+    {
+        echo "磁盘剩余空间不足（${_disk_free}MB < 1GB），升级可能中途失败。"
+        echo "· 请清理磁盘空间（删除不需要的文件/镜像）后重新升级；"
+        echo "· 本次升级已中止，未改动现有安装与数据（redroid 数据卷不会被删除）。$FEEDBACK_INFO"
+    } > "${TRIM_TEMP_LOGFILE:-/tmp/yunxia-upgrade-msg.txt}" 2>/dev/null || true
+    exit 1
+fi
+
+FEEDBACK_INFO="反馈：官网 www.lin1740.de5.net"
+
+### upgrade_init：升级前脚本。
+### 关键：必须在此处创建 /docker/docker-compose.yaml 真实文件——飞牛 docker-project 机制
+### 升级时把相对路径 docker 解析为根目录 /docker/，找不到 compose 文件就报
+### "open /docker/docker-compose.yaml: no such file or directory"，导致升级失败。
+
+COMPOSE="${TRIM_APPDEST}/docker/docker-compose.yaml"
+
+### 0) 缓存标签秒级恢复（核心修复，v1.0.42）：
+###    飞牛升级时 docker-project 会 down→pull→up；此前每次升级官方名镜像被删，
+###    pull 必须重下约 2GB 且国内到 Docker Hub 间歇超时 → 升级必失败。
+###    安装/后台拉取成功时会额外打缓存标签 yunxia-cache/*（飞牛按官方名
+###    清理镜像，缓存标签能存活）。此处把缓存标签恢复为官方名，compose pull
+###    发现本地已有镜像直接跳过，升级零网络、秒级完成。
+restore_img_from_cache() {
+    CANON="$1"; OFFICIAL="$2"; CACHE="$3"
+    if ! docker image inspect "$CANON" >/dev/null 2>&1 && docker image inspect "$CACHE" >/dev/null 2>&1; then
+        docker tag "$CACHE" "$CANON" 2>/dev/null || true
+    fi
+    if ! docker image inspect "$OFFICIAL" >/dev/null 2>&1; then
+        if docker image inspect "$CANON" >/dev/null 2>&1; then
+            docker tag "$CANON" "$OFFICIAL" 2>/dev/null || true
+        elif docker image inspect "$CACHE" >/dev/null 2>&1; then
+            docker tag "$CACHE" "$OFFICIAL" 2>/dev/null || true
+        fi
+    fi
+}
+if [ -f "${TRIM_APPDEST}/scripts/rtconf.sh" ]; then
+    # shellcheck disable=SC1091
+    . "${TRIM_APPDEST}/scripts/rtconf.sh"
+    rtconf_load
+fi
+: "${CANON_REDROID:=docker.fnnas.com/redroid/redroid:12.0.0-latest}"
+: "${OFF_REDROID:=redroid/redroid:12.0.0-latest}"
+: "${CACHE_REDROID:=yunxia-cache/redroid:12.0.0}"
+restore_img_from_cache "$CANON_REDROID" "$OFF_REDROID" "$CACHE_REDROID"
+
+### 2.0.18：【关键】安装/升级阶段由应用自己把两个镜像准备好（加速源优先 → 官方回退）。
+### 背景：飞牛 docker-project 会在安装/更新时执行 `docker compose pull`；compose 的
+### pull_policy=missing 只在「本地已有镜像」时才跳过（实测 Skipped），一旦镜像缺失就会
+### 联网拉取 —— 而国内直连 registry-1.docker.io 经常超时，失败后飞牛会回滚（历史上还
+### 出现过程序目录/容器/数据卷被清掉的严重后果）。所以这里主动备齐镜像：
+### 任一源成功即止；全部失败就带中文原因中止本次安装，而不是留下半装状态。
+yunxia_ensure_image() {
+    AE_CANON="$1"; AE_OFFICIAL="$2"; AE_REPO="$3"
+    docker image inspect "$AE_CANON" >/dev/null 2>&1 && return 0
+    if docker image inspect "$AE_OFFICIAL" >/dev/null 2>&1; then
+        docker tag "$AE_OFFICIAL" "$AE_CANON" 2>/dev/null || true
+        return 0
+    fi
+    for AE_SRC in docker.fnnas.com docker.m.daocloud.io docker.1ms.run ""; do
+        if [ -n "$AE_SRC" ]; then AE_CAND="$AE_SRC/$AE_REPO"; else AE_CAND="$AE_REPO"; fi
+        echo "[$(date '+%F %T')] 准备镜像：$AE_CAND"
+        if timeout 300 docker pull "$AE_CAND" >/dev/null 2>&1; then
+            docker tag "$AE_CAND" "$AE_CANON" 2>/dev/null || true
+            docker tag "$AE_CAND" "$AE_OFFICIAL" 2>/dev/null || true
+            docker image inspect "$AE_CANON" >/dev/null 2>&1 && return 0
+        fi
+    done
+    return 1
+}
+if ! yunxia_ensure_image "$CANON_REDROID" "$OFF_REDROID" "$OFF_REDROID"; then
+    {
+        echo "无法准备 Redroid redroid 镜像（约 2GB）：所有加速源与 Docker Hub 官方源均不可达。"
+        echo "· 请检查 NAS 外网/代理是否正常，或在「Docker → 镜像仓库 → 设置 → 加速源设置」中换成可用的加速源后重试；"
+        echo "· 本次升级已中止，未改动现有安装与数据（redroid 数据卷不会被删除）。$FEEDBACK_INFO"
+        echo "· 若处于晚间时段（约 19:00~24:00），国际链路易拥塞、部分加速源可能限速，可改在白天或 24 点后重试（安装失败不会影响现有数据，重装即可）。"
+    } > "${TRIM_TEMP_LOGFILE:-/tmp/yunxia-install-msg.txt}" 2>/dev/null || true
+    exit 1
+fi
+### 缓存 tag 同步（供下次升级秒级恢复）
+docker tag "$CANON_REDROID" "$CACHE_REDROID" 2>/dev/null || true
+docker tag "docker.m.daocloud.io/${REDROID_REPO}:${REDROID_TAG}" "$CACHE_REDROID" 2>/dev/null || true
+### 3.9.9：digest 锁定时，缓存只从「已按锁定内容纠正的 CANON」写入。
+### 不再用 daocloud 的 latest 回打缓存 —— 该 tag 可能是过期旧版，会覆盖缓存，
+### 导致下一次升级 restore_img_from_cache 又把旧内容恢复成 CANON。
+
+### 1. 应用用户访问 Docker socket 的能力由 config/privilege（groupname=docker）声明，
+###    无需在脚本中 usermod 改动系统用户（避免宿主高权限 级系统用户变更）。
+
+### 2. 创建 /docker/docker-compose.yaml 真实文件（飞牛 docker-project 升级必需）
+###    先按宿主架构校准（tune_compose.sh：GPU 直通/软件渲染、binderfs 设备裁剪），
+###    再复制校准后的版本到 /docker——飞牛升级流程随后会以该文件执行 down/pull/up，
+###    若保留不存在的 /dev/dri、/dev/binder 设备直通，up 阶段会直接创建容器失败。
+mkdir -p /docker 2>/dev/null || true
+if [ -f "$COMPOSE" ]; then
+    if [ -f "${TRIM_APPDEST}/scripts/tune_compose.sh" ]; then
+        bash "${TRIM_APPDEST}/scripts/tune_compose.sh" "$COMPOSE" || true
+    fi
+    cp -f "$COMPOSE" /docker/docker-compose.yaml 2>/dev/null || true
+    chmod 644 /docker/docker-compose.yaml 2>/dev/null || true
+fi
+
+### 3.9.0：数据卷为 external，飞牛 docker-project 升级会先 down/pull/up，
+### 若卷缺失会报 `external volume ... not found` 导致更新失败。升级前幂等补建。
+docker volume create yunxia-data >/dev/null 2>&1 || true
+
+exit 0

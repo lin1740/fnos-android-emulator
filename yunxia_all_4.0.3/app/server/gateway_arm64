@@ -1,0 +1,22 @@
+#!/bin/bash
+### gateway_<arch> 转发壳（4.0.0 起）
+###
+### 背景：gateway*.go 与 fncast 在同一个 main 包，包里只有 fncast 的 main()，
+### gatewayMain() 从来没被调用过 —— 所以线上一直跑的是 3.9.9 编的旧网关，
+### 4.0.0 里改过的状态页、自动刷新、PATH 补齐全都没生效（用户看到的就是
+### 「打开应用先落一个停住的状态页」）。
+###
+### 现在网关逻辑随 fncast 一起编译，本文件只做转发。用 exec -a 把 argv[0]
+### 保持成 gateway_<arch>，这样 boot_guard.sh / gw_socket.sh 里
+### 「gateway(_amd64|_arm64) (serve|supervise)」的进程匹配规则照旧有效。
+set -u
+SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+case "$(uname -m)" in
+    aarch64|arm64) EXEC="$SELF_DIR/fncast_arm64" ;;
+    *)             EXEC="$SELF_DIR/fncast_amd64" ;;
+esac
+if [ ! -x "$EXEC" ]; then
+    echo "gateway: 找不到主程序 $EXEC" >&2
+    exit 127
+fi
+exec -a "$0" "$EXEC" "$@"

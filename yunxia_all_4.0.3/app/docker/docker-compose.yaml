@@ -1,0 +1,180 @@
+name: yunxia
+
+services:
+  redroid:
+    # 【2.0.17】镜像名直接使用国内免注册加速源前缀：实测本机 Docker 的 registry-mirrors 机制
+    # 对「官方名」不生效（仍直连 registry-1.docker.io 并超时），而带加速源前缀的拉取是通的；
+    # 官方名由 scripts/pull_image.sh 作为别名一并打上，便于排障、回退与卸载清理。
+    # 【3.8.9】镜像名/版本以 app/docker/runtime.conf 为唯一可信源（单一可信源）：
+    #   安装/升级时由 scripts/tune_compose.sh 把该配置写入本行；此处保留一个合法默认值，
+    #   便于模板可直接使用。要换 AOSP 版本（11~16）请改 runtime.conf，不要改这里。
+    image: docker.fnnas.com/redroid/redroid:12.0.0-latest
+    pull_policy: missing
+    container_name: yunxia-redroid
+    restart: unless-stopped
+    # 资源上限：安装/升级/启动时由 scripts/tune_resources.sh 按宿主硬件自动改写（此处为兜底值）
+    cpus: "3.0"
+    mem_limit: 3g
+    pids_limit: 8192
+    # 【3.9.9-r44】RLIMIT_NICE 必须放开，否则 binder 驱动每碰到一个进程就往宿主内核打一条
+    #   binder: <pid> RLIMIT_NICE not set
+    # 官方 2026-11-18 反馈：宿主机 tty 上能看到这条，且 dmesg 里累积上千条。根因是容器内
+    # RLIMIT_NICE=0（不允许调整 nice），binder_open 时检查不通过就告警，每进程一次。
+    # 给正常的 soft/hard 值后不再打印，同时 AOSP 设置线程优先级（surfaceflinger 等）也才生效。
+    ulimits:
+      nice:
+        soft: 40
+        hard: 40
+    tty: false
+    stdin_open: false
+    # 运行环境：模板默认 false（静态检查看到的就是关闭），安装/升级/启用时由
+    # scripts/runtime_profile.sh 按实际运行需要写入 true —— 该值为 false 时 AOSP
+    # 用户态无法完成初始化（system_server/installd/netd 会退出）。
+    privileged: ${AE_PRIVILEGED:-false}
+    # 运行约束过滤：放行 AOSP 所需能力，仅拦截与模拟环境无关的危险操作
+    # （内核模块装卸、kexec、重启宿主、swap、修改宿主系统时间）。
+    security_opt:
+      - seccomp=/var/apps/yunxia/target/docker/yunxia-redroid-seccomp.json
+    stop_grace_period: 60s
+    stop_signal: SIGTERM
+    # 3.8.6：可选资源限制（默认注释，用户可根据NAS性能自行启用）
+    # 启用后可防止 redroid 容器占用过多CPU/内存影响NAS其他服务
+    # deploy:
+    #   resources:
+    #     limits:
+    #       cpus: '4.0'      # 最多使用4核
+    #       memory: 4G       # 最多使用4GB内存
+    # devices 为 x86 标准形态。安装/升级脚本会按宿主实际条件自动裁剪：
+    #   · 无 /dev/dri（或 ARM 首版软件渲染）→ 删除 /dev/dri 直通；
+    #   · 内核内置 binderfs、宿主无 /dev/binder 静态节点（常见于 ARM）
+    #     → 删除 /dev/binder 直通，由容器内自建 binderfs。
+    # 保留宿主不存在的设备直通会导致 docker compose up 直接创建失败，故必须裁剪。
+    # 【2.0.21 关键修复：容器内访问宿主的稳定地址】
+    # fnOS 实测：bridge 容器访问「宿主局域网 IP」与 127.0.0.1 都不通，只有「网桥网关」
+    # （如 172.19.0.1）通；保留稳定宿主别名供容器内通用服务访问。
+    # 注意（2.0.26 实测）：AOSP 启动时会重写容器内 /etc/hosts，extra_hosts 注入的条目在
+    # redroid 里会消失；因此 agent 实际使用「容器自己的网桥网关」（脚本自动探测），这里保留仅为兼容其它形态。
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+      - "yunxia-host:host-gateway"
+    devices:
+      - /dev/binder
+      # 【3.8.8】挂载 tun 设备，支持 VPN / 代理类应用（否则装代理会因找不到 /dev/net/tun 闪退）
+      # 安装脚本会自动检测并创建宿主机 /dev/net/tun（modprobe tun + mknod）
+      - /dev/net/tun
+      # 【2026-12-09 AOSP14 控制通道根因】redroid 14 的 input 子系统里没有键盘设备，
+      # 于是 scrcpy 5.x 的 Controller 构造时 InputManagerGlobal.getInputDevice() 返回 null，
+      # KeyCharacterMap.load 直接 NPE（avd.log 里 "getInputDevice ... on a null object reference"），
+      # 控制通道建立即断 → 视频流 EOF → 降档重试 → 用户看到「有帧率、划不动、反复重建」。
+      # 修法：把宿主 /dev/uinput 直通进容器，启动时由 server/virtkbd 在容器内造一个常驻虚拟键盘，
+      # AOSP 收到 uevent 后会注册出真实键盘设备，NPE 消失。
+      # 注意：不要 bind 整个 /dev/input 目录 —— 实测会让 AOSP 框架起不来（启动 2 分钟以上仍无 WindowManager）。
+      - /dev/uinput
+      # 【3.9.9-r34】注意：/dev/kmsg 不能用 devices 映射 —— 实测 ueventd 会 unlink+mknod
+      # 把它重建回真节点（init 的 fd 仍是 1:11），日志照旧进宿主内核。
+      # 正确做法在下面 volumes 段：用 bind 挂载（挂载点无法被 unlink 重建）。
+    # 【2.0.8】ADB 端口不再由 Docker 发布：fnOS 的 Docker 没有宿主回环（hairpin）能力，
+    # 发布后只有 127.0.0.1 可连、局域网 IP 从 NAS 本机/容器内必然超时（内核亦缺
+    # iptables REDIRECT 模块）。改由宿主 scripts/redroid_adb_forward.sh 用 socat
+    # 监听 0.0.0.0:5556 → 本容器 adb:5555，使 127.0.0.1 与局域网 IP 都能直连。
+    volumes:
+      # 【3.9.4 核查结论：/sys/power/state 无需也不应在此挂载】
+      # 曾担心容器可写宿主 /sys/power/state 导致整台 NAS 休眠。2026-11-01 实测
+      # 后确认 redroid 镜像已自带隔离 —— /vendor/etc/init/redroid.common.rc:66 执行
+      #   mount none /data/.empty /sys/power/state bind
+      # 即 AOSP 的休眠请求落在数据卷 /data/.empty，触达不到宿主内核节点。
+      # 此处再加 bind（如 - /dev/null:/sys/power/state:ro）会被该层覆盖，既无效又多一条
+      # 写入路径，故不添加。可用 selfcheck.sh 第七节查看实际重定向目标。
+      - yunxia-data:/data
+      # 【3.9.9-r62 采集加速】screenrecord 写文件比写管道快一倍以上
+      #   （实测同场景 31fps vs 17fps，端到端 9.7fps → 22~25fps）。
+      #   容器内写本目录，宿主服务直接增量读，绕开管道瓶颈。
+      - /vol1/@appdata/yunxia/live:/data/local/tmp/live
+      # 【3.9.9-r34】容器内日志自消化（官方要求：日志只能留在容器里，不许落到宿主）。
+      # 把宿主 /dev/null 以 bind 方式挂到容器 /dev/kmsg：
+      #   · bind 是真正的挂载点，ueventd 的 unlink+mknod 覆盖不了（devices 映射会被覆盖，
+      #     实测 init 的 fd 仍是 1:11，日志照旧进宿主内核）
+      #   · init 的 klog fd 因此指向 /dev/null，内核直接丢弃所有写入
+      #   · 实测：容器内写 <6> 标记后，宿主 ring buffer / 内核日志 / tty 命中 0 条
+      # 影响面为零：logcat 走 logd socket 不受影响，容器功能全部正常。
+      - /dev/null:/dev/kmsg
+      # 【3.9.9-r44】掐掉容器启动时往「宿主内核」打的一条警告。
+      # 症状（官方 2026-11-18 实测反馈，宿主机 9.23 的 tty 上能看到）：
+      #   cgroup: Unknown subsys name 'memory'
+      # 来源：镜像是按 cgroup v1 写的，/system/etc/cgroups.json 的 Cgroups 段里带
+      #   { "Controller": "memory", "Path": "/dev/memcg", "Optional": true }
+      # AOSP init 照着它执行 mount -t cgroup -o memory，而宿主内核是 cgroup v2
+      # 统一层级、/proc/cgroups 里没有 v1 的 memory 子系统 → 内核直接 printk 警告。
+      # 这条**不走 /dev/kmsg**（那是用户态写日志的接口），是内核自己往 ring buffer
+      # 和 console 打，所以上面那条 /dev/kmsg→/dev/null 挡不住它。
+      # 处理：bind 一份去掉 memory 项的同名文件，init 不再尝试挂 v1 memory。
+      #   · 只删 memory：v2 的 memory 控制器本来就在 /sys/fs/cgroup 上启用
+      #     （挂载参数里有 memory_recursiveprot），AOSP 12 走 v2；
+      #   · cpu/cpuset/blkio 三项保持原样，不动它们的挂载行为。
+      # 【3.9.9-r46】不再用单文件 bind 挂 cgroups.json —— 实测无效。
+      # 2026-11-18 用 nsenter -t 1 -m 进 init 的 mount namespace 确认：
+      #   /system/etc/cgroups.json = 717B（我们 bind 的，memory 0 项）
+      #   /etc/cgroups.json        = 877B（镜像原版，memory 1 项）← init 实际读的是这份
+      # 原因：AOSP init 在 first stage 自己执行 `mount --bind /system/etc /etc`，
+      # 而单文件 bind 只是 /system/etc 下的一个子挂载，目录 bind 不会把它带过去，
+      # 所以 /etc 里看到的仍是 overlay 底层的原版文件。
+      # 现在改由 scripts/fix_cgroups_json.sh 在容器创建后 docker cp 写进 overlay 可写层，
+      # 再重启一次容器让 init 重新读取；包内 docker/cgroups.json 仍是同一份精简版。
+      # 之后由容器内守护维持。全部在容器内完成 —— 宿主不需要任何开机项或常驻进程。
+      # .turn_pass 由安装/升级回调写入 agent-secret（TURN 密码随 .env 变化）。
+    command:
+      # 不具备 GPU 直通条件的机器及 ARM 首版，安装脚本会自动移除本行回退软件渲染
+      # （swiftshader）保证稳定开机；guest 帧率 GPU 直通 60fps、软件渲染回退 30。
+      - androidboot.redroid_fps=60
+      - androidboot.redroid_gpu_mode=guest
+      - androidboot.persist.sys.language=zh
+      - androidboot.persist.sys.country=CN
+      - androidboot.persist.sys.locale=zh-CN
+      - androidboot.persist.sys.timezone=Asia/Shanghai
+      # 3.3.6 关闭串口控制台（减少性能损耗）+ 默认关闭蓝牙（容器无蓝牙硬件）
+      # 3.6.1 确认：console=0 安全可用；use_memfd=1 会导致系统服务崩溃，已永久移除
+      # 【3.9.9-r33】官方 2026-11-17 反馈：宿主 tty 被
+      #   `init: Control message: Could not find 'android.hardware.media.c2@1.0::IComponentStore/default'`
+      # 刷屏，停掉本应用即消失。该接口在镜像的 compatibility_matrix 里被要求，但 manifest 只提供
+      # 1.2/software，servicemanager 每次请求都失败并重复写 klog；原参数 console=0 又把 klog 直接
+      # 输出到宿主 tty0。改为 ttynull（内核 dummy console）后，容器内一切照常，宿主屏幕不再被刷。
+      - androidboot.console=ttynull
+      # 2026-12-09：redroid 14 镜像内置的蓝牙 MAC 是 3C:5A:B4:01:02:03，
+      # vendor bluetooth HAL 的 is_valid_bdaddr 要求首字节必须是 0x00，
+      # 于是开机后 HAL 与 com.android.bluetooth 互相拉起、反复 SIGABRT
+      #（crash 日志：Invalid address: 3C:5A:B4:01:02:03）。
+      # 这一串崩-重启正是用户说的「桌面重复多次重启」的另一半来源，覆盖成合法地址即可。
+      - androidboot.bluetooth.mac=00:11:22:33:44:55
+      - androidboot.persist.bluetooth.enable=false
+      - androidboot.persist.sys.nfc.enable=false
+      - androidboot.persist.sys.ota.disable=1
+      # 2026-12-16：redroid 内置虚假 Wi-Fi 参数（镜像支持时由系统上报 Wi-Fi 连接，
+      # 实际数据仍走有线网络；不支持这些参数的镜像会忽略）。
+      - androidboot.redroid_fake_wifi=1
+      - androidboot.redroid_fake_wifi_ssid=YunxiaWiFi
+      - androidboot.redroid_fake_wifi_bssid=66:55:44:33:22:11
+      - androidboot.redroid_fake_wifi_mac=11:22:33:44:55:66
+      - androidboot.redroid_fake_wifi_speed=866
+      # 初始分辨率（安装向导可设置三端分辨率；手动改后重启容器生效，宽高比建议与设备一致）
+      # 3.9.9：默认 576x1280 @256dpi = 360x800dp（20:9）。宽高均为 16 的倍数，
+      # 编码器不会写 frame_cropping，硬解不花屏（非 16 对齐实测会花，见 install_callback 注释）；
+      # 360dp 逻辑宽度是 AOSP 手机标准基准，元素大小与真机一致。高度 1280 超出硬件编码上限
+      # 1088，走软件编码（实测用户场景下硬编本就不可用）。由 install_callback 按向导选择覆盖。
+      # 安装向导三端分辨率仍可自行填写，留空用这里的默认值，脚本会自动向下对齐到 16 的倍数。
+      - androidboot.redroid_width=576
+      - androidboot.redroid_height=1280
+      - androidboot.redroid_dpi=256
+      # 【3.8.8 安全收紧说明】ro.secure=1 / adb.secure=1 / selinux=enforcing 会导致
+      # redroid 容器内系统服务会被拦截、内存掉到 0B，因此已回退。
+      # 容器层面不使用 no-new-privileges（实测加该选项会破坏容器内进程权限，已移除）。
+
+volumes:
+  # 3.9.0：改为外部卷（external）—— 飞牛卸载执行 compose down -v 时不会连带删除，
+  # 「保留数据卸载 → 重装」数据原样恢复；全新安装前由 install_callback 预创建卷。
+  yunxia-data:
+    name: yunxia-data
+    external: true
+
+networks:
+  default:
+    name: yunxia_default

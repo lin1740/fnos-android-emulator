@@ -1,0 +1,9 @@
+{
+  "defaults":
+  {
+    "run-as": "package"
+  },
+  "username": "docker-yunxia",
+  "groupname": "docker",
+  "join-groups": ["video", "render"]
+}

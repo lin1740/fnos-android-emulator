@@ -1,0 +1,24 @@
+appname                    = yunxia
+version                    = 4.0.3
+display_name               = 云匣
+desc                       = 本应用原安卓模拟器（国内版），因某些原因重新调整上架。云匣可以在 fnOS 上运行 redroid 11～16。通过浏览器即可投屏和操控，支持多设备群控、终端、文件管理和日志查看等。首次安装需联网下载约 2 GB 镜像等，并在向导中设置控制台账号和密码。x86 设备依赖 binder_linux，默认端口为 HTTP 18445、HTTPS 18446。本应用尊重每一位开源项目的作者，所有第三方组件均按各自开源协议使用，第三方署名与许可见「关于与反馈 → 开放源代码许可」，遇到问题或异议可访问<a href="https://www.lin1740.de5.net/">官方网站</a>反馈。
+platform                   = all
+# 依赖应用：binder_linux（应用中心 appname = binder_linux_driver）提供内核 binder 支持
+# （x86 由该依赖应用拉起/挂载 binderfs；6.18.18 及以后内核已内建 binder，依赖应用仅作拉起与校验）。
+# 依赖未安装或未启用时，应用中心会阻止安装/启用并给出提示。
+install_dep_apps           = binder_linux_driver
+source                     = thirdparty
+os_min_version             = 1.1.8
+maintainer                 = zhouziyang
+maintainer_url             = https://github.com/remote-android
+distributor                = 键盘敲粥香
+distributor_url            = https://www.lin1740.de5.net
+desktop_uidir              = ui
+desktop_applaunchname      = yunxia.Application
+service_port               = 18445
+checkport                  = false
+# 本应用不需要用户选择文件/目录授权，隐藏该设置以最小化权限面
+disable_authorization_path = true
+# 应用中心「更新内容」展示用（保持单行）
+changelog                  = 1. 安装阶段提前完成硬件编码启用、容器资源限制配置、系统精简和 GPU 权限修复等一次性准备，减少首次打开投屏时的后台重启与资源竞争。<br>2. 新增第三条 WebTransport（HTTP/3 QUIC）投屏通道，保留 WebSocket / WebRTC 可选与自动回退；HTTPS 直连 18446 且放行 UDP 18446 时可尝试使用。<br>3. 更新版本到 4.0.3，应用中心需以新版本发布后下发。<br>4. 画面服务无响应（投屏端口没有应答）时自动拉起并恢复，网关状态页与后台巡检双重兜底，更新或重启设备后不再停在「画面服务未响应」页面等人工处理。<br>5. 安装 GMS 前自动预检内存与磁盘：可用内存低于 450MB 或数据盘剩余低于 1500MB 时先暂缓，稍后自动重试，避免装到一半把容器顶崩。<br>6. 修复网页上传 APK 后安装报「Can't open file」：改为先复制到临时目录再安装，并对系统版本过低、CPU 架构不符给出明确原因和处理办法。<br>7. 安装、更新或重启设备后首次打开不再显示「画面服务未响应」：安装阶段即预热投屏服务，启用时等到就绪再放行入口，真正启动中显示中性提示；投屏通道每次打开都从默认的 WebSocket 起步，不再沿用上次切换过的通道；修复 WebTransport 通道连上后一直停在「等待首帧」不出画面的问题。<br>8. 真正解决更新、重装或重启设备后首次打开一直停在「投屏服务正在启动 / 画面服务无响应」：根因是旧 adb 服务仍拿旧密钥签名导致设备永久未授权，现在发现未授权会自动重建 adb 授权连接；后台自愈不再打断正在初始化的投屏服务，巡检也不会在启动过程中反复重启。
+checksum                   = 2973a0f966af08cea91b09ba4a8319bf

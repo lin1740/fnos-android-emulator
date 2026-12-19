@@ -1,0 +1,62 @@
+第三方组件与版权声明（云匣 · yunxia）
+==============================================================
+
+一、应用性质
+本应用为飞牛 fnOS 第三方应用（source=thirdparty），由社区开发者自行打包分发，
+与飞牛官方（广州铁刃智造技术有限公司）无任何隶属、授权或合作关系。
+自 2.0.0 起，本应用以单一安装包（platform=all）同时支持 x86 与 ARM 设备。
+
+二、第三方组件与许可
+1. redroid/redroid（redroid 容器；默认 12.0.0-latest，目标 AOSP 版本可在应用运行时配置中更换）
+   上游组织：remote-android；作者与维护者：zhouziyang
+   项目地址：https://github.com/remote-android/redroid-doc
+   许可证：redroid 主体 Apache License 2.0；redroid-modules 内核模块 GPL-2.0；
+   容器内 AOSP 主要 Apache-2.0；Linux 内核相关 GPL-2.0。
+   翻译层：libndk_translation（Google 专有组件，4.0.0 起不再随包分发，改由使用者自行获取）、
+   libhoudini（Intel 专有组件，v3.8.1+ 运行时下载）。
+   合规说明：本应用仅调用公开发布的 Docker 镜像，未修改其源代码；不打包、不分发其二进制。
+
+2. Pion WebRTC
+   项目地址：https://github.com/pion/webrtc
+   许可证：MIT License
+   用途：本应用的画面服务的 WebRTC 数据通道与音视频传输基础库。
+
+3. Go 标准库与本项目的代码
+   Go 标准库：BSD-3-Clause。本项目文件的许可应以仓库根许可证与各文件原有声明为准，
+   第三方代码继续适用上游许可。画面服务使用 Pion 与 scrcpy，相关许可正文随包附上。
+
+4. GMS（谷歌服务框架，可选安装）
+   权利归属：Google LLC。GMS 为专有软件。
+   分发方式：本应用不直接分发 GMS 二进制文件；使用者在安装向导主动选择后，
+   由安装脚本从项目维护的 GMS 文件载体镜像 ghcr.io/lin1740/androidemu-gms 中提取并安装。
+   使用者责任：使用 GMS 需遵守 Google 服务条款及所在地法律法规；相关责任由使用者自行承担。
+
+三、许可提示
+1. 此安装包不包含 Google 的 32 位 ARM 翻译库（4.0.0 起已移除），需要运行 32 位 ARM 应用时由使用者自行按需获取。Intel Houdini 和 GMS 由安装脚本另行获取，专有组件的再分发授权尚未确认。
+2. redroid-modules 及容器内 Linux 内核相关代码遵循 GPL-2.0；本应用仅运行时拉取镜像，
+   不修改、不分发其源码与二进制；如自行修改或再分发，应遵守 GPL-2.0 开源义务。
+3. 本应用不包含付费组件、激活码、设备数授权或商业授权校验。
+4. 本应用非常尊重每一位开源项目的作者，所有第三方组件均按其开源协议使用，署名与许可信息在应用内「关于与反馈 → 开放源代码许可」、随包许可文件与项目页面等渠道展示；如任何权利人对署名方式、许可标注或使用方式有异议，请通过官方网站 https://www.lin1740.de5.net/ 或问题反馈渠道联系我们，核实后会立即调整或停止相关使用。
+
+四、项目 MIT 许可证
+Copyright (c) 2026 键盘敲粥香
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+各第三方组件的分发状态和许可原文见 THIRD_PARTY_NOTICES.md 与 licenses/INDEX.txt。
