@@ -180,9 +180,16 @@ Typical results:
 
 ### Method 2: Manual fpk Installation
 
-1. Download the latest `yunxia_all_4.0.3.fpk` from [GitHub Releases](https://github.com/lin1740/fnos-android-emulator/releases/latest)
-2. Select "Manual Install" in fnOS App Center, upload fpk file
-3. Wait for installation and image pull to complete
+**Step 1: Get the package (pick any channel below)**
+
+1. **Join the community beta-testing QQ group (latest beta package)**: enter the communication, feedback & beta-testing QQ group at https://qm.qq.com/q/DF7nsBatFu to get the latest internal test package and try new features and fixes first
+2. **Official website (public beta)**: visit https://www.lin1740.de5.net/ to download the public beta package
+3. **GitHub Releases (release build)**: download the latest release fpk (filename like `yunxia_all_4.0.3.fpk`) from [GitHub Releases](https://github.com/lin1740/fnos-android-emulator/releases/latest)
+
+**Step 2: Install**
+
+1. Select "Manual Install" in fnOS App Center and upload the downloaded fpk file
+2. Wait for installation and image pull to complete
 
 ### Image Acceleration (multi-source fallback)
 
