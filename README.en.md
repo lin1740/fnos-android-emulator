@@ -239,7 +239,7 @@ GMS service supports both x86_64 and arm64 architectures. The installation scrip
 | Item | Details |
 |------|---------|
 | Registry | `ghcr.io/lin1740/androidemu-gms` (GHCR, publicly pullable) |
-| Tag scheme | `<AOSP version>-<arch>`, e.g. `10-x86_64`, `11-x86_64`, `12-x86_64`, `15-arm64`; AOSP 12 also accepts the legacy tags `x86_64` / `arm64` |
+| Tag scheme | `<AOSP version>-<arch>`, e.g. `11-x86_64`, `12-x86_64`, `15-arm64`; AOSP 12 also accepts the legacy tags `x86_64` / `arm64` |
 | Version lock | The script verifies that the carrier version matches the container's AOSP version and refuses cross-version installs with an explicit reason |
 | Carrier format | Always a ready-to-copy file tree (`system/{app,priv-app,framework,etc}` or `system/{product,system_ext}`); the Open GApps installer format is no longer used as of 4.0.0 |
 
