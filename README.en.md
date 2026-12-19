@@ -2,7 +2,7 @@
 
 [中文](README.md) | **English**
 
-![version](https://img.shields.io/badge/version-v4.0.1-blue) ![arch](https://img.shields.io/badge/arch-x86__64%20%7C%20arm64-orange) ![image](https://img.shields.io/badge/image-~2GB-green) ![stars](https://img.shields.io/github/stars/lin1740/fnos-android-emulator) ![last-commit](https://img.shields.io/github/last-commit/lin1740/fnos-android-emulator) ![license](https://img.shields.io/github/license/lin1740/fnos-android-emulator)
+![version](https://img.shields.io/badge/version-v4.0.3-blue) ![arch](https://img.shields.io/badge/arch-x86__64%20%7C%20arm64-orange) ![image](https://img.shields.io/badge/image-~2GB-green) ![stars](https://img.shields.io/github/stars/lin1740/fnos-android-emulator) ![last-commit](https://img.shields.io/github/last-commit/lin1740/fnos-android-emulator) ![license](https://img.shields.io/github/license/lin1740/fnos-android-emulator)
 
 📚 **User Manual & FAQ**: See sections below
 
@@ -13,63 +13,9 @@ Based on an redroid container (redroid) + host-side fncast casting service, adap
 
 ---
 
-## Fix summary — 2026-11-30
-
-- Fixed ADB `unauthorized` on ARM/x86 that prevented the control channel from being created; the app now uses an isolated key and waits for state `device`.
-- Fixed reconnect, first-frame/keyframe recovery, blank screens, waiting screens, and fnOS entry paths returning `Not Found`.
-- Added a configurable external TURN/STUN port. Web, TURN and ADB custom ports are now used consistently by startup, checks, health reporting and advertised endpoints.
-- Fixed stale listeners after changing the Web port and long `connection refused` windows on slow ARM systems by starting the Web panel before ADB/capture initialization.
-- Fixed truncated chunked log responses through the fnOS gateway.
-- Restored multiple STUN candidates (Cloudflare + Google, editable in Settings); TURN is attempted only after direct connectivity fails.
-- Hardened Simplified Chinese, `Asia/Shanghai`, network time synchronization and retry behavior.
-- Improved hardware-codec fallback, old AMD driver handling and H.264 stability across resolutions.
-
-> ARM64 is code-complete and cross-compiled, but identical performance cannot be guaranteed across every ARM SoC and driver combination. Include the status page, logs and architecture when reporting an ARM issue.
-
----
-
-## What's new in 4.0.1
-
-> 4.0.0 is the largest update since 3.9.9 and 4.0.1 fixes the install failure message; the App Center changelog has been compressed to **29 items** with key details and major upgrades highlighted.
-
-1. AOSP 11-16 image selection, automatically matched to the amd64/arm64 redroid image; AOSP 12 by default and the chosen version is kept on upgrade.
-2. WebRTC and WebSocket dual casting modes, continuously tuned for faster connections, responsive swipes and smoother video, with H.264/H.265 fallback and real frame-rate readout.
-3. Rebuilt audio path: container AAC is transcoded to Opus on the host, so both WebRTC and WebSocket have sound; fixes silent audio, startup noise, leftover capture processes and AOSP 16 silence.
-4. First boot is already Simplified Chinese, Asia/Shanghai and 24-hour time; Bluetooth is turned off and disabled automatically to save resources while connecting and casting.
-5. New UI: Devices and Apps are merged into "Devices & Features", Settings and About & Feedback are regrouped, the sidebar collapses, and the layout adapts to desktop and mobile.
-6. Video and audio codecs are probed from the container capabilities: video lists H.264/H.265/AV1 and audio lists Opus/AAC/FLAC/RAW, with clear reasons for unsupported options.
-7. Encoding follows the actual device and driver capabilities: hardware encoding first with software fallback, amd64/arm64 hardware encoding supported, automatic fallback when unavailable and automatic disabling on crash loops.
-8. Frame-rate settings redesigned: the target is tied to the virtual display refresh rate, with one-click container rebuild to apply; device details distinguish configured, measured and browser decode modes.
-9. Casting stability fixes: WebRTC stutter, corrupt frames, first-frame waits and delay buildup; WebSocket 30-second disconnects, queue lockups, Blob compatibility, frozen frames and unresponsive swipes.
-10. Connection experience: LAN direct preferred, automatic fallback and retry, cached keyframe for faster first frame; streams, restarts, background tabs and static screens recover or report state correctly.
-11. Single-app casting becomes multi-tab (up to 8 tabs) with Back/Home/Menu/Volume and gamepad keys, releasing resources on close; adds multi-device view, saved layouts and group control.
-12. Enhanced input: true multi-touch, mouse click/drag/scroll/wheel, configurable browser gamepad mapping, UTF-8 two-way clipboard, browser-side recording and independent camera casting.
-13. Open capabilities: API keys, Agent keys, scoped permissions and notes for device, app, screen and container control; adds a CLI tool and time-limited share links.
-14. Logging and diagnostics: automatic discovery of install, boot, GPU, ADB, capture, gateway, GMS and container logs with severity counters; one-click redacted export with SHA-256 checksums.
-15. File and app management: fixes /sdcard 403 on AOSP 11+; drag-and-drop file/APK upload, progress, batch start/stop and install; full shell syntax in the terminal.
-16. Image and GMS download improvements: multi-mirror speed test, fallback, timeout protection and local reuse; GMS matches the AOSP version and architecture, AOSP 11 installs work and carrier images are cleaned up.
-17. AOSP 11-16 compatibility: AOSP 14 boot classpath, AOSP 15/16 translation layer, AOSP 16 shared-memory compatibility layer; fixes black screens from cross-version userdata on reinstall, AOSP 15 capture-probe crashes, corrupt frames, silence, boot hangs and repeated launcher restarts.
-18. Stability: automatic capture recovery, automatic authorization and picture recovery after container restart; automatic System UI restart when unresponsive, system error dialogs closed and timed-out services logged.
-19. Resource tuning: lower container memory cap with host reserve, adjusted lmkd and logd parameters to reduce stalls and abnormal memory use.
-20. Brand and UI consistency: renamed to "Yunxia", app ID yunxia and container yunxia-redroid; UI and docs mainly use AOSP/redroid naming while deliberately keeping "原安卓模拟器（国内版）" (the original Android emulator, China edition) in the first-run notice, app description and "About Yunxia"; plus the new app icon.
-21. Installer wizard adds the Console Account step: username and password required, no default admin/admin weak credential; 8-64 characters with letters and digits, common weak passwords rejected.
-22. Entry and install fixes: fixed short desktop entry /app/yunxia, Not Found, missing container after install, permission/config errors, stale cache after reinstall and uninstall leftovers.
-23. Security and compliance: removed unused components and test leftovers, removed hard-coded fallback credentials, stripped dev-machine details from source, least-privilege runtime and improved open-source credits and feedback links.
-24. Compatibility fixes: 32-bit ARM translation layer fetched on demand; multi-session single-app black screen, unresponsive controls, dropped gestures and H.265 fallback fixes.
-25. UI and API fixes: non-JSON app list response, missing Settings save button, wrong frame-rate and decode-mode reporting, single-app capability read failure and false diagnostic alarms.
-26. Casting control fixes: touch coordinate offset, blocked or queued control channel, unresponsive swipes, resolution-change desync and trailing frame after animations.
-27. Audio and media fixes: capture-process contention after repeated restarts, AOSP 11 AAC-only silence, AOSP 16 audio crash affecting video, and volume/mute timing.
-28. Other fixes: long-running hardware-encoder memory growth and multi-stream freezes, legacy component conflicts, repeated log spam and inaccurate WebSocket/WebRTC counters.
-29. Fixed the installer showing only "script execution failed with an unknown reason" when the console password does not meet the rules or the app data directory is abnormal: it now shows the exact reason, and install callback no longer exits abnormally when its log directory is not writable.
-
-> 2026-12-17 final polish: the first-run notice, app description and "About Yunxia" keep the deliberately retained "原安卓模拟器（国内版）" wording; the WebRTC receiver jitter buffer stays at 30ms; the login page is simplified to the account field, password field and login button with no local-account hint.
-
----
-
 ## Table of Contents
 
 - [Features](#features)
-- [What's new in 4.0.1](#whats-new-in-401)
 - [Installation Requirements](#installation-requirements)
 - [Port Reference](#port-reference)
 - [Installation Methods](#installation-methods)
@@ -227,7 +173,7 @@ Typical results:
 
 ### Method 2: Manual fpk Installation
 
-1. Download the latest `yunxia_all_4.0.0.fpk` from [GitHub Releases](https://github.com/lin1740/fnos-android-emulator/releases/latest)
+1. Download the latest `yunxia_all_4.0.3.fpk` from [GitHub Releases](https://github.com/lin1740/fnos-android-emulator/releases/latest)
 2. Select "Manual Install" in fnOS App Center, upload fpk file
 3. Wait for installation and image pull to complete
 
@@ -1664,7 +1610,7 @@ To use a trusted certificate, replace the certificate/key used by 18446 with a r
 8. **LAN direct access is skipped on OVS hosts**: when the host uses OVS (virtual-machine networking), choosing "Enable LAN direct access" in the wizard has no effect - the container stays on NAT and only the WAN / port-mapped path remains. Today this is only recorded in the install log; the panel does not warn you. See "LAN Direct Access & OVS"
 9. **AOSP 11 may show no video**: the AOSP 11 image exposes only `OMX.redroid.h264.encoder` and ships no H.264 software encoder; if the hardware encoder instance cannot be created there is no usable encoder and casting never produces a first frame. 4.0.0 reports "no usable encoder" explicitly and writes `var/encoder.status`, but it cannot conjure an encoder - use AOSP 12 / 13 / 14 / 15, or a machine where hardware encoding works
 10. **Encoder selection is probed at runtime on AOSP 12+**: 4.0.0 reads the container's actual `media_codecs.xml` and tries redroid -> google -> c2 instead of hard-coding `OMX.google.h264.encoder`; it falls through the candidates and only fails when all of them fail
-11. **ARM (aarch64) has hardware encoding but no hardware decoding**: the package ships an arm64 hardware-encoding artifact (`daemon-arm64`), so ARM devices can use hardware encoding; there is no arm64 hardware-decoding artifact (the decoder relies on x86-only instructions), so video decoding on ARM stays software-only and low frame rates there are expected
+11. One-time preparation now happens during installation: hardware video encoding enablement, container resource limits, system hardening, and GPU permission fixes, reducing background restarts and resource contention on first cast.
 12. **AOSP 16 requires host kernel ashmem**: without ashmem the container cannot boot (zygote crash); unrelated to the image or GMS
 13. **File Center permissions**: as of 4.0.0 file operations run as shell with the `sdcard_rw` (1028) / `inet` (3003) groups and fall back to root on failure; the terminal `/api/exec` still runs as 2000:2000
 
