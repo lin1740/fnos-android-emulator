@@ -193,7 +193,7 @@ Typical results:
 
 ### Image Acceleration (multi-source fallback)
 
-Both the redroid container image and the streaming image are **no longer tied to a single image name**. On install/upgrade the script first benchmarks the mirrors below, pulls from the fastest one, and falls back to the next on failure:
+The redroid container image is **no longer tied to a single image name** (the fncast streaming service ships inside the package and no image is pulled for it). On install/upgrade the script first benchmarks the mirrors below, pulls from the fastest one, and falls back to the next on failure:
 
 | Order | Mirror | Notes |
 |---|---|---|
@@ -217,6 +217,7 @@ Both the redroid container image and the streaming image are **no longer tied to
 
 - Why keep several names: each pull is tagged with the mirror that served it, so you can tell where an image came from when troubleshooting; upgrade/rollback/uninstall match names exactly so other apps' images are never touched; if one mirror dies you can start from another alias without re-downloading.
 - To pin mirrors: export `YUNXIA_MIRRORS="docker.fnnas.com docker.1ms.run"` (space separated, tried in order) before installing.
+- The installer also reads your own `registry-mirrors` from the fnOS Docker config (`/etc/docker/daemon.json`) and appends them after the built-in mirrors.
 - If every mirror fails, configure a working accelerator in fnOS **Docker → Image Registry → Settings → Mirror Settings** and retry.
 
 > **Download Speed Note**: First-time installation pulls ~2GB redroid container image. During peak evening hours (typically 20:00-24:00), international bandwidth is congested and slower download speeds are normal — please be patient or retry during daytime. It is recommended to configure an appropriate mirror accelerator in fnOS **Docker → Image Registry → Settings → Mirror Settings**.
@@ -308,11 +309,11 @@ The log records each step's execution status and result.
 
 **Q: GMS image pull fails, what should I do?**
 
-A: The script automatically tries multiple mirror sources (Nanjing University → DaoCloud → GHCR official). If all fail:
+A: The script tries GHCR mirrors one by one in order: `ghcr.milu.moe` → `ghcr.1ms.run` → `ghcr.chenby.cn` → `ghcr.1panel.top` / `ghcr.amingg.com` (rate-limited backups) → official `ghcr.io`, each with a time limit and automatic fallback. If all fail:
 1. Check NAS network connection and DNS configuration
 2. Configure an available mirror accelerator in fnOS **Docker → Image Registry → Settings → Mirror Settings**
 3. Configure a proxy in fnOS **Docker → Image Registry → Settings → Proxy Settings** (if network egress is restricted)
-4. Manually pull the image then retry: `docker pull ghcr.io/lin1740/androidemu-gms:x86_64-1.0.0` (x86_64) or `docker pull ghcr.io/lin1740/androidemu-gms:arm64-1.0.0` (arm64)
+4. Manually pull the image then retry (tag format is `AOSP-version-arch`; AOSP 12 uses the plain arch tag): AOSP 12 x86_64: `docker pull ghcr.io/lin1740/androidemu-gms:x86_64`; AOSP 12 arm64: `docker pull ghcr.io/lin1740/androidemu-gms:arm64`; other versions, e.g. AOSP 13 x86_64: `docker pull ghcr.io/lin1740/androidemu-gms:13-x86_64`
 
 **Q: After installing GMS, scrcpy keeps connecting/disconnecting, then stabilizes after a while — is this normal?**
 
@@ -336,8 +337,8 @@ A: Currently GMS can only be selected during installation. Users who already ins
 
 A: Yes. The GMS image is only used for file extraction during installation and is no longer needed afterward. In v3.8.7+, the installation script **automatically deletes** the GMS image after successful installation. To manually clean up:
 ```bash
-docker rmi ghcr.io/lin1740/androidemu-gms:x86_64-1.0.0   # x86_64
-docker rmi ghcr.io/lin1740/androidemu-gms:arm64-1.0.0    # arm64
+docker rmi ghcr.io/lin1740/androidemu-gms:x86_64   # x86_64
+docker rmi ghcr.io/lin1740/androidemu-gms:arm64    # arm64
 ```
 After deletion, if you need to reinstall GMS in the future (e.g., after uninstalling and reinstalling), the image will be re-pulled from the registry.
 
@@ -1261,12 +1262,15 @@ A: This happens when NAS Docker cannot access the image registry (the ~2GB Redro
 
 **Solutions (in recommended order):**
 
-1. **Configure a domestic mirror accelerator (recommended)**: Open fnOS **Docker → Image Registry → Settings → Mirror Settings**, add any of the following working addresses:
+1. **Configure a domestic mirror accelerator (recommended)**: Open fnOS **Docker → Image Registry → Settings → Mirror Settings**, add any of the following working addresses (the built-in mirrors of the installer, in tested order):
+   - fnOS official CDN: `https://docker.fnnas.com`
    - DaoCloud: `https://docker.m.daocloud.io`
-   - Nanjing University: `https://docker.nju.edu.cn`
-   - Shanghai Jiao Tong University: `https://docker.mirrors.sjtug.sjtu.edu.cn`
+   - 1ms: `https://docker.1ms.run`
+   - aityp: `https://docker.aityp.com`
+   - dockerproxy: `https://dockerproxy.net`
+   - Xuanyuan: `https://docker.xuanyuan.me`
 
-   Save, wait for Docker to restart, then retry installation.
+   Save, wait for Docker to restart, then retry installation. The installer automatically reads the `registry-mirrors` configured here and appends them after the built-in mirrors; you can also set `YUNXIA_MIRRORS` before installing.
 
 2. **Check proxy settings**: If NAS has a proxy configured, verify in **Docker → Image Registry → Settings → Proxy Settings** that the proxy can access Docker Hub; if no proxy but network egress is restricted, configure an accelerator first.
 
@@ -1293,14 +1297,14 @@ This process typically lasts **1~3 minutes**, during which the console shows "co
 
 ### Q: After GMS installation completes, can the GMS image be deleted?
 
-A: Yes. The GMS image (`ghcr.io/lin1740/androidemu-gms:x86_64-1.0.0` or `arm64-1.0.0`, ~700MB) is only used during installation to extract GMS files and is no longer needed afterward.
+A: Yes. The GMS image (`ghcr.io/lin1740/androidemu-gms:x86_64` or `arm64`, ~700MB) is only used during installation to extract GMS files and is no longer needed afterward.
 
 **Automatic cleanup (3.8.7+ default enabled):** The install script automatically deletes the GMS image after successful installation, freeing ~700MB.
 
 **Manual deletion:** If you need to clean up manually:
 ```bash
-docker rmi ghcr.io/lin1740/androidemu-gms:x86_64-1.0.0   # x86_64
-docker rmi ghcr.io/lin1740/androidemu-gms:arm64-1.0.0    # arm64
+docker rmi ghcr.io/lin1740/androidemu-gms:x86_64   # x86_64
+docker rmi ghcr.io/lin1740/androidemu-gms:arm64    # arm64
 ```
 
 > Note: After deletion, if you need to reinstall GMS in the future (e.g., after uninstalling and reinstalling), the image (~700MB) will be re-pulled from the registry.
