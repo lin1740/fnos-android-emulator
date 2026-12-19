@@ -977,9 +977,9 @@ This app has passed fnOS official 7-point self-check (basic info, permission dec
 - **GMS source**: x86_64 GMS files extracted from third-party redroid derivative image (whojk/redroid); arm64 version from the MindTheGapps open project; both are third-party repackaging of Google proprietary software
 - **Legal responsibility**: GMS (Google Mobile Services) is proprietary software of Google LLC, protected by copyright. This project does not directly distribute GMS binaries, for personal research only. Use of GMS is subject to Google's Terms of Service, and legal responsibility rests with the user
 - **Compliant alternative**: If only basic features like push notifications, location, and maps are needed, the open-source microG (Apache 2.0 license) is recommended, with no legal risk
-- **Auto-cleanup after GMS install**: After successful GMS installation, the GMS file carrier image (~700MB) is automatically removed to free disk space, no manual cleanup needed
+- **Carrier image retained after GMS install**: After successful GMS installation, the GMS file carrier image is kept so switching AOSP versions reuses it without downloading again
 - **GMS parallel pre-download**: When GMS is selected during installation, the GMS image is downloaded in parallel with the AOSP system image in the background; after container boot, files are extracted directly, significantly reducing total installation time
-- **Domestic mirror acceleration**: GMS image pull supports multi-source fallback (Nanjing University ghcr.nju.edu.cn → DaoCloud docker.m.daocloud.io → GHCR official), automatically selecting the fastest available source in domestic network environments
+- **Domestic mirror acceleration**: GMS image pull supports multi-source fallback (`ghcr.milu.moe` → `ghcr.1ms.run` → `ghcr.chenby.cn` → `ghcr.1panel.top` / `ghcr.amingg.com` → official `ghcr.io`), automatically selecting the fastest available source in domestic network environments
 - **Auto-retry on failure**: If GMS installation encounters boot timeout or image pull failure, the installation marker file is not removed; it automatically retries on next container boot, avoiding the "thought it was installed but actually wasn't" issue
 
 ### 8. TUN Device & VPN/Proxy App Compatibility
