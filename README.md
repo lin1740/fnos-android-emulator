@@ -192,7 +192,7 @@ redroid 容器与画面服务容器的 CPU / 内存上限不是固定值，安�
 
 ### 镜像加速（多源自动回退）
 
-redroid 容器镜像与画面服务镜像都**不再依赖单一镜像名**。安装/升级时会先对下列加速源测速，优先用最快的那个拉取，失败自动换下一个：
+redroid 容器镜像**不再依赖单一镜像名**（画面服务 fncast 已随应用包提供，不再拉取镜像）。安装/升级时会先对下列加速源测速，优先用最快的那个拉取，失败自动换下一个：
 
 | 顺序 | 加速源 | 说明 |
 |---|---|---|
@@ -216,6 +216,7 @@ redroid 容器镜像与画面服务镜像都**不再依赖单一镜像名**。�
 
 - 为什么保留多个名字：拉取时按可用源打上不同前缀，排障时能直接看出是从哪个源来的；升级/回滚/卸载清理时按名字精确匹配，不会误删其他应用镜像；某个源拉取失败时可直接用另一个名字启动，不用重新下载。
 - 想指定源：安装前设置环境变量 `YUNXIA_MIRRORS="docker.fnnas.com docker.1ms.run"`（空格分隔，按顺序尝试），安装脚本会按你的列表走。
+- 安装脚本还会读取飞牛 Docker 配置（`/etc/docker/daemon.json`）里你自配的 `registry-mirrors`，自动追加到内置加速源之后一并尝试。
 - 全部源都失败时，请在飞牛「Docker → 镜像仓库 → 设置 → 加速源设置」里配置可用加速器后重试安装。
 
 > **下载速度说明**：首次安装需拉取约 2GB 的 redroid 容器镜像，晚间网络高峰期（通常 20:00-24:00）国际出口带宽紧张，下载速度较慢属正常现象，可耐心等待或换至白天重试。建议在飞牛「Docker → 镜像仓库 → 设置 → 加速源设置」中自行配置相应加速源提升速度。
@@ -307,11 +308,11 @@ cat /var/apps/androidemu/var/gms_install.log
 
 **Q: GMS 镜像拉取失败怎么办？**
 
-A: 脚本会自动尝试多个镜像源（南京大学 → DaoCloud → GHCR 官方）。如全部失败，可：
+A: 脚本会按顺序逐个尝试 GHCR 加速源：`ghcr.milu.moe` → `ghcr.1ms.run` → `ghcr.chenby.cn` → `ghcr.1panel.top` / `ghcr.amingg.com`（限流备选）→ GHCR 官方 `ghcr.io`，每个源限时尝试，失败自动换下一个。如全部失败，可：
 1. 检查 NAS 网络连接和 DNS 配置
 2. 在飞牛「Docker → 镜像仓库 → 设置 → 加速源设置」中配置可用的加速源
 3. 在飞牛「Docker → 镜像仓库 → 设置 → 代理设置」中配置代理（如网络出口受限）
-4. 手动拉取镜像后重试：`docker pull ghcr.io/lin1740/androidemu-gms:x86_64`（x86_64）或 `docker pull ghcr.io/lin1740/androidemu-gms:arm64`（arm64）
+4. 手动拉取镜像后重试（标签格式为 `AOSP版本-架构`，AOSP 12 为纯架构标签）：AOSP 12 x86_64 用 `docker pull ghcr.io/lin1740/androidemu-gms:x86_64`，AOSP 12 arm64 用 `docker pull ghcr.io/lin1740/androidemu-gms:arm64`；其他版本如 AOSP 13 x86_64 用 `docker pull ghcr.io/lin1740/androidemu-gms:13-x86_64`
 
 **Q: 安装 GMS 后 fncast 面板反复连接/离线，过一会儿才正常？**
 
@@ -1252,12 +1253,15 @@ A: 这是 NAS 的 Docker 无法访问镜像仓库导致的（约 2GB 的 Redroid
 
 **解决方法（按推荐顺序）：**
 
-1. **配置国内镜像加速器（推荐）**：打开飞牛 fnOS 的 **Docker → 镜像仓库 → 设置 → 加速源设置**，添加以下任一可用地址：
+1. **配置国内镜像加速器（推荐）**：打开飞牛 fnOS 的 **Docker → 镜像仓库 → 设置 → 加速源设置**，添加以下任一可用地址（即安装脚本内置的加速源，按实测顺序）：
+   - 飞牛官方 CDN：`https://docker.fnnas.com`
    - DaoCloud：`https://docker.m.daocloud.io`
-   - 南京大学：`https://docker.nju.edu.cn`
-   - 上海交通大学：`https://docker.mirrors.sjtug.sjtu.edu.cn`
+   - 1ms：`https://docker.1ms.run`
+   - aityp：`https://docker.aityp.com`
+   - dockerproxy：`https://dockerproxy.net`
+   - 轩辕镜像：`https://docker.xuanyuan.me`
 
-   保存后等待 Docker 重启，再重新安装。
+   保存后等待 Docker 重启，再重新安装。安装脚本会自动读取这里配置的 `registry-mirrors` 并追加到内置加速源之后一起尝试；也可以安装前设置 `YUNXIA_MIRRORS` 指定。
 
 2. **检查代理设置**：如果 NAS 配置了代理，在 **Docker → 镜像仓库 → 设置 → 代理设置** 中确认代理能正常访问 Docker Hub；如果没有代理但网络出口受限，建议先配置加速器。
 
